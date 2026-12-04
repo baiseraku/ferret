@@ -1,26 +1,36 @@
 #!/bin/bash
-# 编译 Codex 隧道.app（Swift + AppKit，无需 Xcode 工程）
+# 编译 Ferret.app（Swift + AppKit，无需 Xcode 工程）
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/build/Ferret.app"
-mkdir -p "$ROOT/build" "$APP/Contents/MacOS" "$APP/Contents/Resources"
-/usr/bin/swiftc -O "$ROOT"/src/*.swift -o "$APP/Contents/MacOS/Ferret" -framework Cocoa
+APP="${ROOT}/build/Ferret.app"
+STAGE="${ROOT}/build/Ferret.staging.$$.app"
+mkdir -p "${ROOT}/build"
+
+# 干净暂存包：升级后不会残留旧资源。
+rm -rf "${STAGE}"
+mkdir -p "${STAGE}/Contents/MacOS" "${STAGE}/Contents/Resources"
+/usr/bin/swiftc -O "${ROOT}"/src/*.swift -o "${STAGE}/Contents/MacOS/Ferret" \
+  -framework Cocoa -framework Network
 
 # 图标：没有 assets/AppIcon.icns 时先生成
-mkdir -p "$ROOT/assets"
-if [ ! -f "$ROOT/assets/AppIcon.icns" ]; then
-  /usr/bin/swiftc -O "$ROOT/scripts/makeicon.swift" -o "$ROOT/build/makeicon"
-  "$ROOT/build/makeicon" "$ROOT/build/AppIcon.iconset"
-  /usr/bin/iconutil -c icns "$ROOT/build/AppIcon.iconset" -o "$ROOT/assets/AppIcon.icns"
+mkdir -p "${ROOT}/assets"
+if [ ! -f "${ROOT}/assets/AppIcon.icns" ]; then
+  /usr/bin/swiftc -O "${ROOT}/scripts/makeicon.swift" -o "${ROOT}/build/makeicon"
+  "${ROOT}/build/makeicon" "${ROOT}/build/AppIcon.iconset"
+  /usr/bin/iconutil -c icns "${ROOT}/build/AppIcon.iconset" -o "${ROOT}/assets/AppIcon.icns"
 fi
-cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-/usr/bin/rsync -a --delete --delete-excluded --exclude '__pycache__' --exclude '*.pyc' \
-  "$ROOT/../scripts/remote_mcp/" "$APP/Contents/Resources/remote_mcp/"
-/usr/bin/rsync -a --delete \
-  "$ROOT/../scripts/remote_plugin/" "$APP/Contents/Resources/remote_plugin/"
-/usr/bin/rsync -a --delete --delete-excluded --exclude '__pycache__' --exclude '*.pyc' \
-  "$ROOT/../scripts/session_manager/" "$APP/Contents/Resources/session_manager/"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cp "${ROOT}/assets/AppIcon.icns" "${STAGE}/Contents/Resources/AppIcon.icns"
+
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
+  "${ROOT}/../scripts/remote_mcp/" "${STAGE}/Contents/Resources/remote_mcp/"
+/usr/bin/rsync -a \
+  "${ROOT}/../scripts/remote_plugin/" "${STAGE}/Contents/Resources/remote_plugin/"
+[ -d "${ROOT}/../scripts/quota" ] || { echo "缺少 scripts/quota，拒绝发布" >&2; exit 1; }
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude 'test_*.py' --exclude 'tests/' \
+  "${ROOT}/../scripts/quota/" "${STAGE}/Contents/Resources/quota/"
+[ -f "${STAGE}/Contents/Resources/quota/cli.py" ] || { echo "quota/cli.py 未打包，拒绝发布" >&2; exit 1; }
+
+cat > "${STAGE}/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -39,5 +49,54 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-/usr/bin/codesign --force --deep --sign - "$APP" 2>&1 | tail -1
-echo "已构建: $APP"
+
+atomic_swap() {
+  /usr/bin/python3 - "$1" "$2" <<'PY'
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+fn = libc.renameatx_np
+fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+fn.restype = ctypes.c_int
+if fn(-2, os.fsencode(sys.argv[1]), -2, os.fsencode(sys.argv[2]), 2) != 0:
+    err = ctypes.get_errno()
+    sys.stderr.write("renameatx_np: " + os.strerror(err) + "\n")
+    sys.exit(1)
+PY
+}
+
+[ ! -e "${STAGE}/Contents/Resources/session_manager" ] || { echo "旧 session_manager 资源残留" >&2; exit 1; }
+# 签名与校验全部在暂存包完成。
+/usr/bin/codesign --force --deep --sign - "${STAGE}" 2>&1 | tail -1
+/usr/bin/codesign --verify --deep --strict "${STAGE}"
+
+if [ -d "${APP}" ]; then
+  # 同卷原子交换：成功后 STAGE 保存换出的旧包，APP 是新包。
+  if ! atomic_swap "${STAGE}" "${APP}"; then
+    echo "原子交换失败；旧包仍在 ${APP}，新包保留在 ${STAGE}" >&2
+    exit 1
+  fi
+  if ! /usr/bin/codesign --verify --deep --strict "${APP}"; then
+    if atomic_swap "${STAGE}" "${APP}"; then
+      echo "最终验签失败，已恢复旧包；新包保留在 ${STAGE}" >&2
+    else
+      echo "最终验签失败且回滚失败；旧包在 ${STAGE}，新包在 ${APP}" >&2
+    fi
+    exit 1
+  fi
+  rm -rf "${STAGE}"
+else
+  # 首次发布只用一次同卷重命名。
+  if ! mv "${STAGE}" "${APP}"; then
+    echo "首次发布失败；新包保留在 ${STAGE}" >&2
+    exit 1
+  fi
+  if ! /usr/bin/codesign --verify --deep --strict "${APP}"; then
+    if mv "${APP}" "${STAGE}"; then
+      echo "最终验签失败，新包保留在 ${STAGE}" >&2
+    else
+      echo "最终验签失败且无法移回；新包在 ${APP}" >&2
+    fi
+    exit 1
+  fi
+fi
+echo "已构建: ${APP}"

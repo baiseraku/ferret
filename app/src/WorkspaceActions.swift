@@ -1,15 +1,10 @@
 import Cocoa
 
 extension AppDelegate {
-    func refreshWorkspaceTab() {
-        reloadWorkspaceList()
-        refreshWorkspaceSizes()
-        onRefreshMagpieStatus()
-    }
-
     @objc func reloadWorkspaceList() {
         guard let view = workspaceView else { return }
         let all = config.workspaces ?? []
+        if config.servers.isEmpty { view.showAll.state = .on }
         let visible = view.showAll.state == .on ? all : all.filter { $0.probeHost == current?.probeHost }
         view.reload(visible, target: self)
         view.updateSizes(workspaceStats, error: workspaceStatsError)
@@ -48,9 +43,14 @@ extension AppDelegate {
         panel.directoryURL = URL(fileURLWithPath: config.workspaceMirrorRoot, isDirectory: true)
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.config.mirrorRoot = url.path
+            var candidate = self.config
+            candidate.mirrorRoot = url.path
+            if let error = self.persistConfig(candidate) {
+                self.reportWorkspaceFeedback("无法保存镜像根目录", notes: [error])
+                return
+            }
             self.reloadWorkspaceList()
-            self.reportWorkspaceFeedback("已设置镜像根目录 \(url.path)", notes: [self.persistWorkspaceConfig()])
+            self.reportWorkspaceFeedback("已设置镜像根目录 \(url.path)")
         }
     }
 
@@ -81,6 +81,7 @@ extension AppDelegate {
 
     private func createWorkspace(_ server: SavedServer, root: String, path: String, sandbox: String) {
         guard beginWorkspaceOperation("正在创建远端镜像…") else { return }
+        workspaceCreatingHost = server.probeHost
         let client = workspaceClient
         let existing = config.workspaces?.first { $0.probeHost == server.probeHost && $0.remotePath == path }
         var args = ["create", "--mirror-root", root, "--server-name=\(server.name)",
@@ -97,17 +98,22 @@ extension AppDelegate {
             return try client.run(WorkspaceCreateResult.self, arguments, timeout: 200)
         }) { [weak self] result in
             guard let self else { return }
+            defer { self.workspaceCreatingHost = nil }
             switch result {
             case .success(let created):
                 let mirror = created.workspace
-                var list = self.config.workspaces ?? []
+                var candidate = self.config
+                var list = candidate.workspaces ?? []
                 list.removeAll { $0.id == mirror.id || $0.localPath == mirror.localPath }
                 list.append(mirror)
-                self.config.workspaces = list
+                candidate.workspaces = list
+                if let error = self.persistConfig(candidate) {
+                    self.endWorkspaceOperation("镜像已创建，但配置保存失败", notes: [error])
+                    return
+                }
                 self.reloadWorkspaceList()
                 self.refreshWorkspaceSizes()
                 self.endWorkspaceOperation("已创建镜像 \(mirror.name)", notes: [
-                    self.persistWorkspaceConfig(),
                     created.docsError.map { "首次刷新规则失败，可用「刷新规则」重试：\($0)" },
                     Self.magpieProjectNote(created.magpie),
                 ])
@@ -290,12 +296,18 @@ extension AppDelegate {
                 self.refreshWorkspaceSizes()
                 self.endWorkspaceOperation("删除镜像失败", notes: [error.localizedDescription])
             case .success(let (deleted, freed, note)):
-                self.config.workspaces?.removeAll { $0.id == mirror.id || $0.localPath == mirror.localPath }
+                var candidate = self.config
+                candidate.workspaces?.removeAll { $0.id == mirror.id || $0.localPath == mirror.localPath }
+                if let error = self.persistConfig(candidate) {
+                    self.refreshWorkspaceSizes()
+                    self.endWorkspaceOperation("镜像已删除，但配置保存失败", notes: [error, note])
+                    return
+                }
                 self.reloadWorkspaceList()
                 self.refreshWorkspaceSizes()
                 let message = deleted ? "已彻底删除镜像" : "已清理缺失镜像记录"
                 self.endWorkspaceOperation("\(message) \(mirror.name) · 本机已释放 \(WorkspaceSizeFormatting.bytes(freed))",
-                                           notes: [self.persistWorkspaceConfig(), note])
+                                           notes: [note])
             }
         }
     }
@@ -343,16 +355,6 @@ extension AppDelegate {
         let details = notes.compactMap { $0 }.filter { !$0.isEmpty }
         actionLabel.stringValue = ([message] + details).joined(separator: " · ")
         actionLabel.toolTip = details.isEmpty ? nil : actionLabel.stringValue
-        appendFeedback(([message] + details).joined(separator: "\n"), title: "远端工作区")
-    }
-
-    func persistWorkspaceConfig() -> String? {
-        do {
-            try writeConfig(config)
-            return nil
-        } catch {
-            return "工作区配置保存失败：\(error.localizedDescription)"
-        }
     }
 
     static func magpieProjectNote(_ result: MagpieOperationResult?) -> String? {

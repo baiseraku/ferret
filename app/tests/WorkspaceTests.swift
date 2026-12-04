@@ -15,80 +15,115 @@ struct WorkspaceTests {
 
     static func main() throws {
         try checkConfiguration()
-        checkPortForwardingStatus()
+        checkSSHHelpers()
         try checkResponses()
         try checkProcess()
+        runProxyHealthTests()
+        runQuotaTests()
+        runQuotaReviewTests()
+        runServerPruneTests()
+        runPopoverLayoutTests()
+        runMiniMaxQuotaTests()
         print("PASS: \(checks) workspace checks")
     }
 
     private static func checkConfiguration() throws {
-        var config = try decode(AppConfig.self, """
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ferret-config-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("config.json").path
+
+        try #"{"servers":[],"selected":0}"#.write(toFile: path, atomically: true, encoding: .utf8)
+        let empty = loadConfigResult(at: path)
+        expect(empty.error == nil && empty.config.servers.isEmpty, "empty servers list is valid modern config")
+        expect(empty.config.workspaceMirrorRoot == NSHomeDirectory() + "/FerretWorkspaces", "default mirror root")
+        expect(empty.config.workspaceMagpieScope == "global" && empty.config.proxyMode == nil, "default proxy and scope")
+
+        let modern = try decode(AppConfig.self, """
         {"servers":[{"name":"Lab","sshHost":"tunnel","probeHost":"lab",
           "remoteModelPort":3425,"remoteProxyPort":58922,"localMagpiePort":3425,"localClashPort":7897,
-          "hostName":"","port":22,"userName":"","identityFile":"~/.ssh/id_ed25519","lastUsed":0}],
-          "selected":0,"compression":{"tunnel":true}}
+          "hostName":"","port":22,"userName":"","identityFile":"~/.ssh/id_ed25519","lastUsed":0,
+          "portForwardingEnabled":false}],
+          "selected":0,"proxyMode":"manual","proxyURL":"http://127.0.0.1:7897"}
         """)
-        expect(config.servers.first?.probeHost == "lab" && config.compression?["tunnel"] == true, "preserve existing server config")
-        expect(config.workspaces == nil && config.mirrorRoot == nil && config.magpieScope == nil, "old config omits workspace keys")
-        expect(config.workspaceMirrorRoot == NSHomeDirectory() + "/FerretWorkspaces", "default mirror root")
-        expect(config.workspaceMagpieScope == "global", "default Magpie scope")
-        let legacy = config.servers[0]
-        expect(legacy.portForwardingEnabled == nil && legacy.isPortForwardingEnabled,
-               "legacy servers default to port forwarding enabled")
-        let disabled = try decode(SavedServer.self, """
-        {"name":"Mirror","sshHost":"mirror-tunnel","probeHost":"mirror",
-         "remoteModelPort":3425,"remoteProxyPort":58922,"localMagpiePort":3425,"localClashPort":7897,
-         "hostName":"","port":22,"userName":"","identityFile":"~/.ssh/id_ed25519","lastUsed":0,
-         "portForwardingEnabled":false}
+        expect(modern.servers.first?.probeHost == "lab" && modern.servers.first?.sshHost == "tunnel",
+               "preserve old SSH fields")
+        expect(modern.servers.first?.portForwardingEnabled == false, "decode legacy port forwarding switch")
+        expect(modern.proxyMode == "manual" && modern.proxyURL == "http://127.0.0.1:7897", "decode proxy settings")
+        expect(modern.workspaces == nil && modern.compression == nil, "missing optional keys stay nil")
+
+        let fallback = try decode(SavedServer.self, """
+        {"name":"Old","sshHost":"legacy","desktopHost":"old-key","remoteModelPort":4000}
         """)
-        expect(!disabled.isPortForwardingEnabled, "decode an explicit port forwarding opt-out")
-        var toggled = legacy
-        toggled.portForwardingEnabled = false
-        expect(toggled.healthKey != legacy.healthKey, "SSH-only health has a different cache key")
-        toggled.portForwardingEnabled = true
-        expect(toggled.healthKey == legacy.healthKey, "implicit and explicit port forwarding share the same health mode")
-        config.servers.append(disabled)
-        expect(config.portForwardingHosts == ["tunnel"], "collect only hosts with enabled port forwarding")
-        expect(AppConfig(servers: [disabled]).portForwardingHosts.isEmpty, "skip sampling when every server is disabled")
+        expect(fallback.probeHost == "old-key" && fallback.sshHost == "legacy", "legacy probe alias falls back to desktopHost")
+        expect(fallback.remoteModelPort == 4000 && fallback.remoteProxyPort == 58922, "old ports keep defaults")
+
+        let onlyProbe = try decode(SavedServer.self, #"{"name":"P","probeHost":"key-only"}"#)
+        expect(onlyProbe.sshHost == "key-only" && onlyProbe.port == 22, "compat key mirrors probe host")
+
+        try #"{"sshHost":"tunnel","desktopHost":"lab","remoteModelPort":3425}"#
+            .write(toFile: path, atomically: true, encoding: .utf8)
+        let legacy = loadConfigResult(at: path)
+        expect(legacy.error == nil && legacy.config.servers.count == 1, "legacy single-server config migrates")
+        expect(legacy.config.servers.first?.probeHost == "lab", "legacy uses desktopHost as SSH target")
+
+        try #"{"servers":["#.write(toFile: path, atomically: true, encoding: .utf8)
+        let broken = loadConfigResult(at: path)
+        expect(broken.error != nil && broken.config.servers.isEmpty, "corrupt config reports an error")
+
+        var saved = AppConfig(servers: [fallback], selected: 0)
+        saved.proxyMode = "auto"
+        let firstPath = folder.appendingPathComponent("roundtrip.json").path
+        try writeConfig(saved, to: firstPath)
+        expect(!FileManager.default.fileExists(atPath: firstPath + ".bak"), "first write creates no backup")
+        var changed = saved
+        changed.selected = 0
+        changed.proxyMode = "tun"
+        try writeConfig(changed, to: firstPath)
+        let backup = try Data(contentsOf: URL(fileURLWithPath: firstPath + ".bak"))
+        let restored = try JSONDecoder().decode(AppConfig.self, from: backup)
+        expect(restored.proxyMode == "auto", "first successful change backs up the original")
+        let roundTrip = loadConfigResult(at: firstPath)
+        expect(roundTrip.error == nil && roundTrip.config.proxyMode == "tun", "atomic write round trips")
+
+        var workspaces = AppConfig(servers: [])
+        workspaces.mirrorRoot = "~/Mirrors"
+        workspaces.magpieScope = "project"
+        let encoded = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(workspaces))
+        expect(encoded.workspaceMirrorRoot == NSHomeDirectory() + "/Mirrors", "explicit mirror root expands tilde")
+        expect(encoded.workspaceMagpieScope == "project", "project scope round trips")
 
         let oldMirror = try decode(RemoteWorkspace.self, """
-        {"id":"lab-1","name":"remote-lab-data","serverName":"Lab","probeHost":"lab",
-         "remotePath":"/data","localPath":"/mirrors/remote-lab-data"}
+        {"id":"lab-1","name":"remote-lab","serverName":"Lab","probeHost":"lab",
+         "remotePath":"/data","localPath":"/mirrors/remote-lab"}
         """)
         expect(oldMirror.sandbox == "workspace-write" && oldMirror.createdAt.isEmpty, "workspace defaults decode")
-        var mirror = oldMirror
-        mirror.sandbox = "read-only"
-        mirror.createdAt = "2026-11-25T12:00:00+00:00"
-        config.workspaces = [mirror]
-        config.mirrorRoot = "~/Mirrors"
-        config.magpieScope = "project"
-        let saved = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(config))
-        expect(saved.workspaces == [mirror], "workspace config round trips")
-        expect(saved.servers[1].portForwardingEnabled == false, "round trip preserves port forwarding opt-out")
-        expect(saved.workspaceMirrorRoot == NSHomeDirectory() + "/Mirrors", "explicit mirror root expands tilde")
-        expect(saved.workspaceMagpieScope == "project", "project scope round trips")
     }
 
-    private static func checkPortForwardingStatus() {
-        let up = TunnelStatus.disabledPortForwardingStatus(sshReachable: true, probeHost: "lab")
-        let down = TunnelStatus.disabledPortForwardingStatus(sshReachable: false, probeHost: "lab")
-        expect(up.ok && up.text == "端口映射已关闭 · SSH 正常" && up.detail.contains("远程工作区 SSH 连接正常"),
-               "reachable SSH is healthy with forwarding disabled")
-        expect(!down.ok && down.text == "端口映射已关闭 · SSH 不可达" && down.detail.contains("通过 lab 连接"),
-               "failed SSH probe reports the probe alias")
+    private static func checkSSHHelpers() {
+        let args = SSHCheck.arguments(for: "lab-key")
+        expect(Array(args.prefix(2)) == ["-o", "BatchMode=yes"], "SSH starts with BatchMode option")
+        expect(args.contains("ClearAllForwardings=yes") && args.contains("ControlMaster=no")
+               && args.contains("ControlPath=none"), "SSH disables forwarding and multiplexing")
+        expect(Array(args.suffix(2)) == ["lab-key", "true"], "SSH target is passed as one argument")
+        expect(args.filter { $0 == "lab-key" }.count == 1, "SSH host is not interpolated into a shell string")
+        expect(SSHCheck.timeout == 12, "outer SSH timeout stays 12 seconds")
 
-        for status in [up, down] {
-            let health = TunnelHealth(ok: status.ok, text: status.text)
-            let menu = TunnelStatus.menuStatus(hasServer: true, portForwardingEnabled: false, health: health, trafficState: .stopped)
-            expect(menu.ok == status.ok && menu.text == status.text, "disabled menu status follows SSH health")
-        }
-        let pending = TunnelStatus.menuStatus(hasServer: true, portForwardingEnabled: false, health: nil, trafficState: nil)
-        expect(pending.ok == nil && pending.text == "端口映射已关闭 · 检查 SSH 中…", "pending SSH checks use neutral menu status")
-        let enabled = TunnelStatus.menuStatus(hasServer: true, portForwardingEnabled: true, health: nil, trafficState: .stopped)
-        expect(enabled.ok == false && enabled.text == "未连接 · 隧道未启动", "enabled menu keeps its stopped tunnel warning")
-        let health = TunnelHealth(ok: true, text: "正常 · 模型 200")
-        let running = TunnelStatus.menuStatus(hasServer: true, portForwardingEnabled: true, health: health, trafficState: .running)
-        expect(running.ok == true && running.text == health.text, "enabled menu displays the tunnel health result")
+        let preview = parseSSHConfigPreview("""
+        user seraku
+        hostname 10.0.0.5
+        port 2222
+        identityfile ~/.ssh/id_ed25519
+        """)
+        expect(preview?.target == "seraku@10.0.0.5:2222", "parse resolved SSH target")
+        expect(preview?.identityFile == "~/.ssh/id_ed25519", "parse identity file")
+        expect(parseSSHConfigPreview("port 22\nuser nobody") == nil, "missing hostname is not a preview")
+
+        expect(validateSSHHost("lab-key") == nil && validateSSHHost("user@host") == nil, "accept alias and login target")
+        expect(validateSSHHost("") != nil && validateSSHHost("-bad") != nil && validateSSHHost("bad host") != nil,
+               "reject empty, option-like and spaced hosts")
+        expect(validateSSHHost("a@b@c") != nil && validateSSHHost("user@-bad") != nil, "reject ambiguous login targets")
     }
 
     private static func checkResponses() throws {

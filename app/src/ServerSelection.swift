@@ -1,94 +1,87 @@
 import Cocoa
 
 extension AppDelegate {
-    @objc func onSegmentChanged() {
-        if segmented.selectedSegment != 3 { autoSaveSyncPaths() }
-        let idx = max(0, min(segmented.selectedSegment, tabBoxes.count - 1))
-        showTab(at: idx)
-        if idx == 3, (contextField?.stringValue.isEmpty ?? false), !busy {
-            onReadRemoteContext()
-        }
-        if idx == 4 { refreshWorkspaceTab() }
-        if idx == 5 { refreshSessionTab() }
-    }
-
     func reloadServerUI() {
-        // 左侧服务器列表
-        for v in serverListStack.arrangedSubviews { v.removeFromSuperview() }
-        for (i, srv) in config.servers.enumerated() {
+        for view in serverListStack.arrangedSubviews { view.removeFromSuperview() }
+        for (index, server) in config.servers.enumerated() {
             let row = ServerRowView()
-            row.configure(name: srv.name, sub: srv.sshHost,
-                          selected: i == config.selected,
-                          healthy: i == config.selected && lastOK)
-            row.onSelect = { [weak self] in self?.selectServer(i) }
+            row.configure(name: server.name, sub: server.probeHost,
+                          selected: index == config.selected)
+            row.toolTip = server.probeHost
+            row.onSelect = { [weak self] in self?.selectServer(index) }
             serverListStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: serverListStack.widthAnchor).isActive = true
         }
-
-        let s = current
-        headerName.stringValue = s?.name ?? "未选择服务器"
-        headerSub.stringValue = s.map { "\($0.sshHost)  ·  \($0.hostName.isEmpty ? "未填主机名" : $0.hostName)" } ?? ""
-
-        fields["name"]?.stringValue = s?.name ?? ""
-        fields["sshHost"]?.stringValue = s?.sshHost ?? ""
-        fields["probeHost"]?.stringValue = s?.probeHost ?? ""
-        fields["hostName"]?.stringValue = s?.hostName ?? ""
-        fields["port"]?.stringValue = "\(s?.port ?? 22)"
-        fields["userName"]?.stringValue = s?.userName ?? ""
-        fields["identityFile"]?.stringValue = s?.identityFile ?? ""
-        fields["remoteModelPort"]?.stringValue = "\(s?.remoteModelPort ?? 3425)"
-        fields["remoteProxyPort"]?.stringValue = "\(s?.remoteProxyPort ?? 58922)"
-        fields["localMagpiePort"]?.stringValue = "\(s?.localMagpiePort ?? 3425)"
-        fields["localClashPort"]?.stringValue = "\(s?.localClashPort ?? 7897)"
-        let sp = config.syncPaths ?? SyncPaths()
-        syncFields["skillsSrc"]?.stringValue = sp.skillsSrc
-        syncFields["skillsDest"]?.stringValue = sp.skillsDest
-        syncFields["modelsSrc"]?.stringValue = sp.modelsSrc
-        syncFields["modelsDest"]?.stringValue = sp.modelsDest
-        syncFields["agentsSrc"]?.stringValue = sp.agentsSrc
-        syncFields["agentsDest"]?.stringValue = sp.agentsDest
-        syncMirrorCheck?.state = sp.mirror ? .on : .off
-
-        compressionCheck?.state = (s.map { compressionEnabled($0.sshHost) } ?? false) ? .on : .off
-        setupView.string = s.map { serverSetupText($0) } ?? "（先添加一台服务器）"
-        syncPortForwardingControls()
-        refreshLog()
-        if segmented.selectedSegment == 4 { refreshWorkspaceTab() }
+        if config.servers.isEmpty {
+            let empty = NSTextField(wrappingLabelWithString: "还没有服务器。\n点下方按钮添加 SSH 登录目标。")
+            empty.font = .systemFont(ofSize: 12)
+            empty.textColor = Theme.mutedText
+            serverListStack.addArrangedSubview(empty)
+            empty.widthAnchor.constraint(equalTo: serverListStack.widthAnchor).isActive = true
+        }
+        updateServerDots()
+        updateHeader()
+        for button in serverActionButtons { button.isEnabled = current != nil }
+        if config.servers.isEmpty, let view = workspaceView { view.showAll.state = .on }
+        reloadWorkspaceList()
+        workspaceView?.updateControls(self)
+        updateStatusBar()
     }
 
-    func syncPortForwardingControls() {
-        let enabled = current?.isPortForwardingEnabled == true
-        let canEdit = current != nil && !busy
-        portForwardingSwitch.state = enabled ? .on : .off
-        portForwardingSwitch.isEnabled = canEdit
-        for button in tunnelActionButtons {
-            button.isEnabled = enabled && canEdit
-            button.alphaValue = button.isEnabled ? 1 : 0.5
+    /// 只有当前服务器做过 SSH 探测；其余条目保持中性点，不假装知道连通性。
+    func updateServerDots() {
+        let rows = serverListStack.arrangedSubviews.compactMap { $0 as? ServerRowView }
+        let selected = currentServerIndex
+        for (index, row) in rows.enumerated() {
+            row.setReachable(index == selected ? sshReachable : nil)
         }
-        syncPortMappingFields(enabled: enabled, canSave: canEdit)
-        updateStatusBar()
+    }
+
+    func updateHeader() {
+        let server = current
+        headerName.stringValue = server?.name ?? "未配置服务器"
+        headerHost.stringValue = server?.probeHost ?? ""
+        headerHostChip.isHidden = server == nil
+        guard server != nil else {
+            headerSub.stringValue = "添加 SSH 服务器后即可管理远端工作区"
+            headerSub.toolTip = configLoadError
+            return
+        }
+        let target: String
+        if let preview = sshPreview {
+            target = preview.target
+        } else if !sshPreviewError.isEmpty {
+            target = "无法解析 SSH 配置"
+        } else {
+            target = "解析 SSH 配置…"
+        }
+        headerSub.stringValue = target
+        headerSub.toolTip = sshPreview.map {
+            "HostName \($0.hostName)\nUser \($0.user.isEmpty ? "（默认）" : $0.user)\nPort \($0.port)\nIdentityFile \($0.identityFile)"
+        } ?? (sshPreviewError.isEmpty ? nil : sshPreviewError)
     }
 
     func selectServer(_ index: Int) {
         guard index >= 0, index < config.servers.count else { return }
-        config.selected = index
-        saveConfig(config)
-        lastOK = false
-        reloadServerUI()
-        refreshStatus()
-    }
-
-    static func dateString(_ t: Double) -> String {
-        let f = DateFormatter(); f.dateFormat = "MM-dd HH:mm"
-        return f.string(from: Date(timeIntervalSince1970: t))
-    }
-
-    func touch(_ s: SavedServer, _ action: String) {
-        if let i = config.servers.firstIndex(where: { $0.sshHost == s.sshHost }) {
-            config.servers[i].lastUsed = Date().timeIntervalSince1970
-            saveConfig(config)
+        var candidate = config
+        candidate.selected = index
+        if let error = persistConfig(candidate) {
+            showAction(error)
+            return
         }
-        appendHistory(action, s)
+        sshReachable = nil
+        sshDetail = ""
+        sshPreview = nil
+        sshPreviewError = ""
         reloadServerUI()
+        refreshSSHPreview()
+        refreshSSHStatus()
+        refreshWorkspaceSizes()
+        onRefreshMagpieStatus()
+    }
+
+    func showAction(_ message: String, detail: String? = nil) {
+        actionLabel.stringValue = message
+        actionLabel.toolTip = detail
     }
 }

@@ -7,15 +7,17 @@ extension AppDelegate {
         main.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "显示窗口", action: #selector(onShowWindow), keyEquivalent: "0")
-        let statusMenuItem = appMenu.addItem(withTitle: "连接状态与流量", action: #selector(onShowStatusMenu), keyEquivalent: "t")
-        statusMenuItem.target = self
-        statusMenuItem.keyEquivalentModifierMask = [.command, .shift]
+        let dockItem = NSMenuItem(title: "随窗口隐藏 Dock 图标", action: #selector(onToggleDockVisibility), keyEquivalent: "")
+        dockItem.state = hideDockWhenWindowHidden ? .on : .off
+        appMenu.addItem(dockItem)
+        dockMenuItem = dockItem
+        appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "隐藏 Ferret", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "退出 Ferret", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
-        // 编辑菜单：没有它，输入框/日志里的 ⌘C ⌘V ⌘A 都不会生效
+        // 编辑菜单：输入框与文本视图的 ⌘C / ⌘V / ⌘A 需要它。
         let editItem = NSMenuItem()
         main.addItem(editItem)
         let editMenu = NSMenu(title: "编辑")
@@ -38,8 +40,6 @@ extension AppDelegate {
         NSApp.mainMenu = main
     }
 
-    @objc func onShowStatusMenu() { statusBar?.showMenu() }
-
     @objc func onShowWindow() {
         presentingWindow = true
         defer { presentingWindow = false; updateDockVisibility() }
@@ -48,6 +48,21 @@ extension AppDelegate {
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        updateProxyTimer()
+        refreshProxy()
+        refreshSSHStatus()
+        refreshSSHPreview()
+    }
+
+    @objc func onToggleDockVisibility() {
+        hideDockWhenWindowHidden.toggle()
+        syncDockOptionUI()
+        updateDockVisibility()
+    }
+
+    func syncDockOptionUI() {
+        dockMenuItem?.state = hideDockWhenWindowHidden ? .on : .off
+        statusBar?.hideDockWhenWindowHidden = hideDockWhenWindowHidden
     }
 
     func updateDockVisibility() {
@@ -57,105 +72,104 @@ extension AppDelegate {
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
-    func applicationDidHide(_ notification: Notification) { updateDockVisibility() }
-    func applicationDidUnhide(_ notification: Notification) { updateDockVisibility() }
-    func windowDidMiniaturize(_ notification: Notification) { updateDockVisibility() }
-    func windowDidDeminiaturize(_ notification: Notification) { updateDockVisibility() }
-    func windowDidBecomeKey(_ notification: Notification) {
-        updateDockVisibility()
-        refreshAntigravityStatus()
-        refreshChatGPTCLIButton()
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        timer?.invalidate()
-        statusTimer?.invalidate()
-        trafficTimer?.invalidate()
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
-        autoSaveSyncPaths()
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        autoSaveSyncPaths()
-        sender.orderOut(nil)   // 只隐藏窗口，进程继续跑（常驻隧道不受影响）
-        updateDockVisibility()
-        return false
-    }
-
     func buildStatusBar() {
-        let bar = StatusBarController()
+        let bar = StatusBarController(quotaClient: quotaClient)
         bar.hideDockWhenWindowHidden = hideDockWhenWindowHidden
-        bar.onLaunchChatGPT = { [weak self] in self?.onLaunchChatGPT() }
-        bar.onLaunchAntigravity = { [weak self] in self?.onLaunchAntigravity() }
-        bar.onTogglePortForwarding = { [weak self] in self?.onTogglePortForwarding(nil) }
         bar.onShowWindow = { [weak self] in self?.onShowWindow() }
-        bar.onToggleDock = { [weak self] in
-            guard let self = self else { return }
-            self.hideDockWhenWindowHidden.toggle()
-            self.statusBar?.hideDockWhenWindowHidden = self.hideDockWhenWindowHidden
-            self.updateDockVisibility()
+        bar.onToggleDock = { [weak self] in self?.onToggleDockVisibility() }
+        bar.onRefreshProxy = { [weak self] in self?.onRefreshProxy() }
+        bar.onOpenRefresh = { [weak self] in
+            guard let self else { return }
+            self.refreshSSHStatus()
+            self.refreshProxy()
+            self.quotaClient.refresh(force: false)
         }
-        bar.onMenuOpen = { [weak self] in self?.updateStatusBar(); self?.refreshTraffic() }
+        bar.onRefreshAll = { [weak self] in
+            guard let self else { return }
+            self.refreshSSHStatus()
+            self.refreshProxy()
+            self.quotaClient.refresh(force: true)
+        }
         statusBar = bar
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshTraffic() }
-        // 菜单展开期间也持续刷新速率。
-        RunLoop.main.add(timer, forMode: .common)
-        trafficTimer = timer
-        let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(self, selector: #selector(onSystemSleep), name: NSWorkspace.willSleepNotification, object: nil)
-        center.addObserver(self, selector: #selector(onSystemWake), name: NSWorkspace.didWakeNotification, object: nil)
-        refreshTraffic()
+        updateStatusBar()
     }
 
     func updateStatusBar() {
-        let s = current
-        let enabled = s?.isPortForwardingEnabled == true
-        let health = s.flatMap { server in
-            enabled || healthRequests[server.healthKey] == nil ? tunnelHealth[server.healthKey] : nil
+        let ssh: String
+        if current == nil {
+            ssh = "未配置服务器"
+        } else if let reachable = sshReachable {
+            ssh = reachable ? "SSH 正常" : "SSH 不可达"
+        } else {
+            ssh = "检查 SSH…"
         }
-        statusBar?.update(serverName: s?.name, portForwardingEnabled: enabled, busy: busy, health: health,
-                          traffic: s.flatMap { trafficReadings[$0.sshHost] })
+        statusBar?.update(serverName: current?.name, sshText: ssh,
+                          sshOK: current == nil ? nil : sshReachable, proxy: proxyResult)
     }
 
-    func refreshTraffic() {
-        let hosts = config.portForwardingHosts
-        guard !hosts.isEmpty else {
-            trafficReadings.removeAll()
-            updateStatusBar()
-            return
-        }
-        guard !trafficInFlight, !isSleeping else { return }
-        trafficInFlight = true
-        let generation = trafficGeneration
-        trafficQueue.async { [weak self] in
-            guard let self = self else { return }
-            let readings = self.trafficSampler.sample(hosts: hosts)
-            DispatchQueue.main.async {
-                self.trafficInFlight = false
-                guard !self.isSleeping, self.trafficGeneration == generation else { return }
-                let configured = Set(self.config.portForwardingHosts)
-                self.trafficReadings = readings.filter { configured.contains($0.key) }
-                self.updateStatusBar()
-            }
-        }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        updateProxyTimer()
+        refreshProxy()
+    }
+
+    func applicationDidHide(_ notification: Notification) {
+        updateDockVisibility()
+        updateProxyTimer()
+        statusBar?.closePopover()
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        updateDockVisibility()
+        updateProxyTimer()
+        refreshProxy()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        updateDockVisibility()
+        updateProxyTimer()
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        updateDockVisibility()
+        updateProxyTimer()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        updateDockVisibility()
+        updateProxyTimer()
+        refreshProxy()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        updateDockVisibility()
+        updateProxyTimer()
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        proxyTimer?.invalidate()
+        proxyTimer = nil
+        quotaClient.cancel()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     @objc func onSystemSleep() {
         isSleeping = true
-        trafficGeneration += 1
-        for host in Array(trafficReadings.keys) {
-            trafficReadings[host]?.uploadRate = nil
-            trafficReadings[host]?.downloadRate = nil
-        }
+        proxyVersion += 1
+        proxyPending = false
+        proxyTimer?.invalidate()
+        proxyTimer = nil
+        statusBar?.closePopover()
         updateStatusBar()
     }
 
     @objc func onSystemWake() {
         isSleeping = false
-        trafficGeneration += 1
-        trafficQueue.async { [weak self] in self?.trafficSampler.resetBaselines() }
-        tunnelHealth.removeAll()
-        refreshTraffic()
-        refreshStatus()
+        proxyVersion += 1
+        updateProxyTimer()
+        refreshProxy()
+        refreshSSHStatus()
+        updateStatusBar()
     }
 }

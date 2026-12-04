@@ -1,161 +1,151 @@
 import Cocoa
 
 extension AppDelegate {
-    struct HealthResult {
-        var ports = 0
-        var models = "000"
-        var openai = "000"
-        var me = "000"
-        var exitIP = ""
-        var loc = ""
-        var serverIP = ""
-        var error = ""
-        var localIP = ""
-        var tcpOpen = false
-        var sshBanner = false
-        var sshReachable: Bool?
-    }
-
-    func runHealthCheck(_ s: SavedServer, completion: @escaping (HealthResult) -> Void) {
-        if !s.isPortForwardingEnabled {
-            let cmd = "exec /usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=8 -o ClearAllForwardings=yes "
-                + "-o ControlMaster=no -o ControlPath=none -- \(quoteShell(s.probeHost)) true"
-            DispatchQueue.global().async {
-                let reachable = shell(cmd, timeout: 12).0 == 0
-                DispatchQueue.main.async { completion(HealthResult(sshReachable: reachable)) }
-            }
+    func refreshSSHStatus() {
+        sshRequest = UUID()
+        let request = sshRequest
+        guard let server = current else {
+            sshReachable = nil
+            sshDetail = ""
+            updateSSHUI()
+            updateStatusBar()
             return
         }
-        let cmd = "cd \(ROOT) && ./scripts/health-check.sh '\(s.probeHost)'"
-        DispatchQueue.global().async {
-            let (rc, out) = shell(cmd, timeout: 45)
-            var h = HealthResult()
-            if let line = out.split(separator: "\n").last(where: { $0.hasPrefix("{") }),
-               let data = String(line).data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                h.ports = obj["ports"] as? Int ?? 0
-                h.models = String(describing: obj["models"] as? String ?? "000")
-                h.openai = String(describing: obj["openai"] as? String ?? "000")
-                h.me = String(describing: obj["me"] as? String ?? "000")
-                h.exitIP = obj["exit"] as? String ?? ""
-                h.loc = obj["loc"] as? String ?? ""
-                h.serverIP = obj["server_ip"] as? String ?? ""
-                h.error = obj["error"] as? String ?? ""
-            } else {
-                h.error = rc == 0 ? "parse" : "ssh"
+        let host = server.probeHost
+        sshReachable = nil
+        sshDetail = ""
+        updateSSHUI()
+        updateStatusBar()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let reachable: Bool
+            let detail: String
+            do {
+                let output = try WorkspaceProcess.run(SSHCheck.executable, SSHCheck.arguments(for: host),
+                                                      timeout: SSHCheck.timeout)
+                reachable = output.status == 0
+                detail = reachable ? "" : output.failureMessage
+            } catch {
+                reachable = false
+                detail = error.localizedDescription
             }
-            if h.error == "ssh" {
-                // 本机出口 IP + 服务器端口可达性/SSH banner，用来判断是不是本机 IP 被服务器封了
-                let g = shell("/usr/bin/ssh -G '\(s.probeHost)' 2>/dev/null | awk '/^hostname /{print $2} /^port /{print $2}'").1
-                    .split(separator: "\n").map(String.init)
-                h.localIP = shell("/usr/bin/curl -s -m 5 --noproxy '*' https://ifconfig.me/ip", timeout: 10).1
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if g.count >= 2 {
-                    let host = g[0], port = g[1]
-                    h.tcpOpen = shell("/usr/bin/nc -z -G 4 \(host) \(port)", timeout: 10).0 == 0
-                    if h.tcpOpen {
-                        let banner = shell("(printf '\\n' | /usr/bin/nc -w 4 \(host) \(port)) 2>/dev/null | head -1", timeout: 10).1
-                        h.sshBanner = banner.contains("SSH-")
-                    }
+            DispatchQueue.main.async {
+                guard let self, self.sshRequest == request, self.current?.probeHost == host else { return }
+                self.sshReachable = reachable
+                self.sshDetail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.updateSSHUI()
+                self.updateStatusBar()
+            }
+        }
+    }
+
+    func refreshSSHPreview() {
+        sshPreviewRequest = UUID()
+        let request = sshPreviewRequest
+        sshPreview = nil
+        sshPreviewError = ""
+        guard let server = current else {
+            updateHeader()
+            return
+        }
+        let host = server.probeHost
+        if let error = validateSSHHost(host) {
+            sshPreviewError = error
+            updateHeader()
+            return
+        }
+        updateHeader()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var preview: SSHConfigPreview?
+            var message = ""
+            do {
+                let output = try WorkspaceProcess.run(SSHCheck.executable, ["-G", host], timeout: 6)
+                if output.status == 0 {
+                    preview = parseSSHConfigPreview(String(decoding: output.stdout, as: UTF8.self))
+                    if preview == nil { message = "ssh -G 输出缺少 HostName" }
+                } else {
+                    message = output.failureMessage
                 }
+            } catch {
+                message = error.localizedDescription
             }
-            DispatchQueue.main.async { completion(h) }
+            DispatchQueue.main.async {
+                guard let self, self.sshPreviewRequest == request, self.current?.probeHost == host else { return }
+                self.sshPreview = preview
+                self.sshPreviewError = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.updateHeader()
+            }
         }
     }
 
-    func statusText(for h: HealthResult) -> (ok: Bool?, text: String, detail: String) {
-        if h.error == "ssh" {
-            let ipInfo = h.localIP.isEmpty ? "" : "本机出口 IP \(h.localIP)"
-            if h.sshBanner {
-                return (false, "SSH 被拒 · 本机 IP 可能被封",
-                        "\(ipInfo)；端口能连、SSH 也有 banner，但登录失败，多半是服务器端封禁/拒绝（fail2ban、allowusers、TCP wrapper）")
-            }
-            if h.tcpOpen {
-                return (false, "服务器端口无 SSH 响应",
-                        "\(ipInfo)；TCP 能连上但没有 SSH banner，可能被防火墙拦截或 sshd 异常")
-            }
-            return (false, "连不上服务器", "\(ipInfo)；TCP 也不可达，检查网络、DNS 或服务器是否在线")
+    func updateSSHUI() {
+        let text: String
+        if current == nil {
+            text = "未配置服务器"
+        } else if let reachable = sshReachable {
+            text = reachable ? "SSH 正常" : "SSH 不可达"
+        } else {
+            text = "检查 SSH…"
         }
-        if h.error == "parse" { return (false, "检查失败", "健康检查输出异常") }
-
-        let modelOK = h.models == "200"
-        let portsOK = h.ports >= 2
-        let limited = ["429"].contains(h.openai) || ["429"].contains(h.me)
-        let banned = ["403", "451"].contains(h.openai) || ["403", "451"].contains(h.me)
-        let direct = !h.exitIP.isEmpty && !h.serverIP.isEmpty && h.exitIP == h.serverIP
-
-        var text = modelOK ? "正常 · 模型 200" : "网关异常 · \(h.models)"
-        if !portsOK { text = "端口异常 · \(h.ports)/2" }
-        if !h.loc.isEmpty { text += " · \(h.loc)" }
-
-        let detail = "出口 \(h.exitIP.isEmpty ? "未知" : h.exitIP)"
-        if banned {
-            return (false, "出口可能被封 · \(h.openai)", detail + "（OpenAI 返回 \(h.openai)，限流/封禁）")
-        }
-        if limited {
-            return (true, "正常 · 但已限流 · \(h.loc)", detail + "（429，额度或速率限制）")
-        }
-        if direct {
-            return (false, "出网未走隧道", detail + " = 服务器自身 IP，OpenAI 流量没走回本机")
-        }
-        if !modelOK || !portsOK {
-            return (false, text, detail)
-        }
-        return (true, text, detail)
-    }
-
-    func updateStatusPill(ok: Bool?, text: String) {
         statusLabel.stringValue = text
-        func paint(_ pill: NSColor, _ dot: NSColor) {
-            statusPill.fillColor = pill
+        // 高对比状态徽章：正常绿 / 异常红 / 待查中性，三种底色都配足对比度的文字。
+        func paint(_ fill: NSColor, _ dot: NSColor, _ label: NSColor) {
+            statusPill.fillColor = fill
             statusPill.applyColors()
             statusDot.fillColor = dot
             statusDot.applyColors()
+            statusLabel.textColor = label
         }
-        if let ok = ok {
-            paint(ok ? Theme.accentSoft : Theme.hover, ok ? Theme.accent : Theme.bad)
-            let green = current?.isPortForwardingEnabled == false ? Theme.menuGreen : Theme.accent
-            statusLabel.textColor = ok ? green : .secondaryLabelColor
-            lastOK = ok
-        } else {
-            paint(Theme.hover, NSColor.tertiaryLabelColor)
-            statusLabel.textColor = NSColor.secondaryLabelColor
+        switch sshReachable {
+        case .some(true): paint(Theme.accentSoft, Theme.accent, Theme.menuGreen)
+        case .some(false): paint(Theme.badSoft, Theme.bad, Theme.menuRed)
+        case .none: paint(Theme.raisedBG, NSColor.tertiaryLabelColor, Theme.mutedText)
         }
+        statusPill.toolTip = sshDetail.isEmpty ? nil : sshDetail
+        updateServerDots()
     }
 
-    func refreshStatus(completion: (() -> Void)? = nil) {
-        guard let s = current else {
-            updateStatusPill(ok: nil, text: "未配置服务器")
-            updateStatusBar()
-            completion?()
-            return
+    func updateProxyUI() {
+        let mode = ProxyMode(rawValue: config.proxyMode ?? "auto") ?? .auto
+        let fallbackLabel: String
+        switch mode {
+        case .auto: fallbackLabel = "自动"
+        case .tun: fallbackLabel = "TUN"
+        case .system: fallbackLabel = "系统代理"
+        case .manual: fallbackLabel = "手动代理"
         }
-        let request = UUID()
-        healthRequests[s.healthKey] = request
-        statusPill.toolTip = nil
-        updateStatusPill(ok: nil, text: s.isPortForwardingEnabled ? "检查中…" : TunnelStatus.checkingSSH)
-        updateStatusBar()
-        runHealthCheck(s) { h in
-            defer { completion?() }
-            guard self.healthRequests[s.healthKey] == request else { return }
-            self.healthRequests.removeValue(forKey: s.healthKey)
-            guard self.config.servers.contains(where: { $0.healthKey == s.healthKey }) else { return }
-            let r: (ok: Bool?, text: String, detail: String)
-            if let reachable = h.sshReachable {
-                let ssh = TunnelStatus.disabledPortForwardingStatus(sshReachable: reachable, probeHost: s.probeHost)
-                r = (ssh.ok, ssh.text, ssh.detail)
-            } else {
-                r = self.statusText(for: h)
+        let result = proxyResult
+        // 延迟和状态写在同一行：状态点、延迟、模式一眼可读。
+        var summary = result?.summaryText ?? "尚未检查"
+        if let result, let latency = result.latencyMs, !summary.contains("ms") {
+            summary += " · \(latency) ms"
+        }
+        proxySummary.stringValue = proxyInFlight ? "检查中…" : summary
+        let duplicate = result.map { $0.kind == .none && $0.summaryText == $0.modeLabel } ?? false
+        proxyModeLabel.stringValue = result?.modeLabel ?? fallbackLabel
+        proxyModeLabel.isHidden = duplicate
+        let tooltip: String
+        if proxyInFlight {
+            tooltip = "正在检查本机网络代理…"
+        } else if let result {
+            tooltip = "\(result.modeLabel) · \(result.summaryText)\n\(result.detailText)"
+        } else {
+            tooltip = "点刷新图标检查本机网络代理，点齿轮图标选择代理模式。"
+        }
+        proxySummary.toolTip = tooltip
+        proxyModeLabel.toolTip = tooltip
+        proxyDot.toolTip = tooltip
+        let dot: NSColor
+        if proxyInFlight {
+            dot = NSColor.tertiaryLabelColor
+        } else {
+            switch result?.kind {
+            case .some(.reachable): dot = Theme.accent
+            case .some(.unreachable), .some(.notRunning): dot = Theme.bad
+            case .some(.checking), .some(.none), nil: dot = NSColor.tertiaryLabelColor
             }
-            self.tunnelHealth[s.healthKey] = TunnelHealth(ok: r.ok, text: r.text)
-            self.updateStatusBar()
-            // 切换服务器后，较早的异步检查不能覆盖当前服务器的状态。
-            guard self.current?.healthKey == s.healthKey else { return }
-            self.updateStatusPill(ok: r.ok, text: r.text)
-            self.lastStatusDetail = r.detail
-            self.statusPill.toolTip = r.detail
-            self.lastOK = (r.ok == true)
-            self.reloadServerUI()
         }
+        proxyDot.fillColor = dot
+        proxyDot.applyColors()
+        updateStatusBar()
     }
 }

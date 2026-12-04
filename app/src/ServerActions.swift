@@ -1,179 +1,308 @@
 import Cocoa
 
-extension AppDelegate {
-    func currentFromFields() -> SavedServer? {
-        guard var s = current else { return nil }
-        s.name = fields["name"]?.stringValue ?? s.name
-        s.sshHost = fields["sshHost"]?.stringValue ?? s.sshHost
-        s.probeHost = fields["probeHost"]?.stringValue ?? s.probeHost
-        guard let m = Int(fields["remoteModelPort"]?.stringValue ?? ""), let p = Int(fields["remoteProxyPort"]?.stringValue ?? ""),
-              let lm = Int(fields["localMagpiePort"]?.stringValue ?? ""), let lc = Int(fields["localClashPort"]?.stringValue ?? "") else {
-            actionLabel.stringValue = "端口必须是数字"; return nil
-        }
-        s.remoteModelPort = m; s.remoteProxyPort = p; s.localMagpiePort = lm; s.localClashPort = lc
-        s.hostName = fields["hostName"]?.stringValue ?? s.hostName
-        s.userName = fields["userName"]?.stringValue ?? s.userName
-        s.identityFile = fields["identityFile"]?.stringValue ?? s.identityFile
-        s.port = Int(fields["port"]?.stringValue ?? "") ?? s.port
-        return s
+final class ServerFormController: NSWindowController, NSTextFieldDelegate {
+    private let existing: SavedServer?
+    private let originalHost: String?
+    private let lockedHost: Bool
+    private let takenHosts: Set<String>
+    private let onSave: (SavedServer) -> String?
+
+    private let nameField = NSTextField(string: "")
+    private let hostField = NSTextField(string: "")
+    private let previewLabel = NSTextField(wrappingLabelWithString: "正在解析 SSH 配置…")
+    private let feedback = NSTextField(wrappingLabelWithString: "")
+    private let saveButton = NSButton(title: "保存", target: nil, action: nil)
+    private var previewRequest = UUID()
+    private var previewDebounce: Timer?
+
+    init(existing: SavedServer?, lockedHost: Bool, takenHosts: Set<String>,
+         onSave: @escaping (SavedServer) -> String?) {
+        self.existing = existing
+        originalHost = existing?.probeHost
+        self.lockedHost = lockedHost
+        self.takenHosts = takenHosts
+        self.onSave = onSave
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.title = existing == nil ? "添加服务器" : "编辑服务器"
+        super.init(window: sheet)
+        buildContent(in: sheet)
     }
 
-    // MARK: actions
-    @objc func onAddServer() {
-        let alert = NSAlert(); alert.messageText = "添加 SSH 服务器"
-        alert.informativeText = "填写显示名、隧道用 Host（会写入 RemoteForward 配置）和探测用 Host（桌面端连接用的别名）。"
-        let accessory = NSStackView(); accessory.orientation = .vertical; accessory.spacing = 6
-        func field(_ ph: String) -> NSTextField { let f = NSTextField(string: ""); f.placeholderString = ph; f.widthAnchor.constraint(equalToConstant: 260).isActive = true; accessory.addArrangedSubview(f); return f }
-        let nameF = field("显示名，如：实验室服务器")
-        let sshF = field("隧道 Host，如：lab-tunnel")
-        let probeF = field("探测 Host，如：lab-key")
-        alert.accessoryView = accessory
-        alert.addButton(withTitle: "添加"); alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = nameF.stringValue.isEmpty ? sshF.stringValue : nameF.stringValue
-        guard !sshF.stringValue.isEmpty else { actionLabel.stringValue = "隧道 Host 不能为空"; return }
-        let s = SavedServer(name: name, sshHost: sshF.stringValue, probeHost: probeF.stringValue.isEmpty ? sshF.stringValue : probeF.stringValue)
-        config.servers.append(s); config.selected = config.servers.count - 1
-        saveConfig(config)
-        let err = writeSSHBlock(s, compression: compressionEnabled(s.sshHost))
-        actionLabel.stringValue = err.isEmpty ? "已添加 \(s.name)；记得在服务器上装好 magpie/mihomo，再点启动" : err
-        touch(s, "添加"); refreshStatus()
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func buildContent(in sheet: NSWindow) {
+        nameField.stringValue = existing?.name ?? ""
+        hostField.stringValue = existing?.probeHost ?? ""
+        nameField.placeholderString = "如：实验室服务器"
+        hostField.placeholderString = "如：lab-key 或 user@host"
+        hostField.isEditable = !lockedHost
+        hostField.isSelectable = true
+        nameField.delegate = self
+        hostField.delegate = self
+        for field in [nameField, hostField] {
+            field.font = .systemFont(ofSize: 13)
+            field.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        }
+        previewLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        previewLabel.textColor = .secondaryLabelColor
+        previewLabel.maximumNumberOfLines = 4
+        previewLabel.lineBreakMode = .byWordWrapping
+        previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        feedback.font = .systemFont(ofSize: 12)
+        feedback.textColor = Theme.bad
+        feedback.maximumNumberOfLines = 2
+
+        let lockNote = NSTextField(wrappingLabelWithString:
+            lockedHost ? "已有镜像绑定或正在创建，只能修改显示名；新建服务器可换用别的别名。" : "")
+        lockNote.font = .systemFont(ofSize: 12)
+        lockNote.textColor = .secondaryLabelColor
+        lockNote.isHidden = !lockedHost
+
+        let openButton = NSButton(title: "打开 SSH 配置", target: self, action: #selector(openSSHConfig))
+        let refreshButton = NSButton(title: "刷新预览", target: self, action: #selector(refreshPreviewAction))
+        for button in [openButton, refreshButton] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+        }
+        let cancel = NSButton(title: "取消", target: self, action: #selector(cancel))
+        saveButton.target = self
+        saveButton.action = #selector(save)
+        saveButton.keyEquivalent = "\r"
+        cancel.keyEquivalent = "\u{1b}"
+        let buttons = NSStackView(views: [openButton, refreshButton, NSView(), cancel, saveButton])
+        buttons.orientation = .horizontal
+        buttons.alignment = .centerY
+        buttons.spacing = 8
+
+        func caption(_ text: String) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.font = .systemFont(ofSize: 12, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            return label
+        }
+        let stack = NSStackView(views: [
+            caption("显示名"), nameField, caption("SSH 别名或登录目标"), hostField, lockNote,
+            previewLabel, feedback, buttons,
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.setCustomSpacing(12, after: lockNote)
+        stack.setCustomSpacing(12, after: previewLabel)
+
+        let content = AdaptiveView()
+        content.fillColor = Theme.windowBG
+        sheet.contentView = content
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -18),
+            nameField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            hostField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            lockNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            previewLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            feedback.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
+        sheet.initialFirstResponder = nameField
+        if !currentHost().isEmpty { refreshPreview() }
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        previewRequest = UUID()
+        previewDebounce?.invalidate()
+        guard (notification.object as? NSTextField) === hostField else { return }
+        let timer = Timer(timeInterval: 0.35, repeats: false) { [weak self] _ in
+            self?.refreshPreview()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        previewDebounce = timer
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard (notification.object as? NSTextField) === hostField else { return }
+        previewDebounce?.invalidate()
+        refreshPreview()
+    }
+
+    deinit { previewDebounce?.invalidate() }
+
+    private func currentHost() -> String {
+        hostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func validate() -> String? {
+        if nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "请填写显示名"
+        }
+        let host = currentHost()
+        if let error = validateSSHHost(host) { return error }
+        if host != originalHost, takenHosts.contains(host) {
+            return "已有服务器使用登录目标 \(host)"
+        }
+        return nil
+    }
+
+    @objc private func refreshPreviewAction() { refreshPreview() }
+
+    private func refreshPreview() {
+        previewDebounce?.invalidate()
+        let request = UUID()
+        previewRequest = request
+        let host = currentHost()
+        if let error = validateSSHHost(host) {
+            previewLabel.stringValue = error
+            return
+        }
+        previewLabel.stringValue = "正在读取 OpenSSH 解析结果…"
+        let configMissing = !FileManager.default.fileExists(atPath: SSH_CONFIG)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<SSHConfigPreview, Error>
+            do {
+                let output = try WorkspaceProcess.run(SSHCheck.executable, ["-G", host], timeout: 6)
+                if output.status == 0,
+                   let parsed = parseSSHConfigPreview(String(decoding: output.stdout, as: UTF8.self)) {
+                    result = .success(parsed)
+                } else {
+                    result = .failure(WorkspaceFailure(message: output.failureMessage))
+                }
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.previewRequest == request else { return }
+                switch result {
+                case .success(let preview):
+                    let user = preview.user.isEmpty ? "（默认用户）" : preview.user
+                    var text = "HostName \(preview.hostName)\nUser \(user)    Port \(preview.port)\nIdentityFile \(preview.identityFile)"
+                    if configMissing { text += "\n未找到 \(SSH_CONFIG)，当前按 OpenSSH 默认值解析。" }
+                    self.previewLabel.stringValue = text
+                case .failure(let error):
+                    self.previewLabel.stringValue = "无法解析：\(error.localizedDescription)\n仍可保存，实际连接由 ssh 决定。"
+                }
+            }
+        }
+    }
+
+    @objc private func openSSHConfig() {
+        let url = URL(fileURLWithPath: SSH_CONFIG)
+        if FileManager.default.fileExists(atPath: SSH_CONFIG) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "尚未创建 SSH 配置文件"
+        alert.informativeText = "\(SSH_CONFIG) 不存在。请先创建并配置 Host 段，Ferret 不会改写这个文件。"
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+    }
+
+    @objc private func save() {
+        if let error = validate() {
+            feedback.stringValue = error
+            return
+        }
+        let host = currentHost()
+        var server = existing ?? SavedServer(name: host, sshHost: host, probeHost: host)
+        server.name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !lockedHost {
+            server.probeHost = host
+            server.sshHost = host
+        }
+        if let error = onSave(server) {
+            feedback.stringValue = error
+            return
+        }
+        dismiss()
+    }
+
+    @objc private func cancel() { dismiss() }
+
+    private func dismiss() {
+        guard let sheet = window else { return }
+        sheet.sheetParent?.endSheet(sheet)
+    }
+}
+
+extension AppDelegate {
+    private func presentServerForm(existing: SavedServer?, index: Int?) {
+        guard window.attachedSheet == nil else { return }
+        if let index, !config.servers.indices.contains(index) { return }
+        let creating = workspaceCreatingHost
+        let locked = index.map { ServerConfigPlan.lockedHost(config: config, index: $0, creatingHost: creating) } ?? false
+        let taken = Set(config.servers.enumerated()
+            .filter { $0.offset != index }
+            .map(\.element.probeHost))
+        let form = ServerFormController(existing: existing, lockedHost: locked, takenHosts: taken) { [weak self] server in
+            guard let self else { return "无法保存" }
+            return ServerConfigPlan.submitting(server) {
+                self.saveServer($0, editingIndex: index, original: existing)
+            }
+        }
+        guard let sheet = form.window else { return }
+        serverForm = form
+        window.beginSheet(sheet) { [weak self] _ in self?.serverForm = nil }
+    }
+
+    @objc func onAddServer() { presentServerForm(existing: nil, index: nil) }
+
+    @objc func onEditServer() {
+        guard let index = currentServerIndex, let server = current else { return }
+        presentServerForm(existing: server, index: index)
+    }
+
+    private func saveServer(_ server: SavedServer, editingIndex: Int?, original: SavedServer?) -> String? {
+        switch ServerConfigPlan.saving(config: config, server: server, editingIndex: editingIndex,
+                                       original: original, creatingHost: workspaceCreatingHost) {
+        case .failure(let error):
+            return error.message
+        case .success(let candidate):
+            if let error = persistConfig(candidate) { return error }
+            reloadServerUI()
+            refreshSSHPreview()
+            refreshSSHStatus()
+            refreshWorkspaceSizes()
+            onRefreshMagpieStatus()
+            showAction(server.name.isEmpty ? "服务器已保存" : "已保存服务器 \(server.name)")
+            return nil
+        }
     }
 
     @objc func onRemoveServer() {
-        guard let s = current else { return }
-        let alert = NSAlert(); alert.messageText = "删除服务器 \(s.name)？"
-        alert.informativeText = "会停止它的常驻隧道、删除对应 ssh config 段，并从列表移除。历史日志保留。"
-        alert.addButton(withTitle: "删除"); alert.addButton(withTitle: "取消")
+        guard let index = currentServerIndex, let server = current, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "从 Ferret 移除 \(server.name)？"
+        alert.informativeText = "只删除 Ferret 配置中的这条服务器记录。\n不会修改 ~/.ssh/config，不会停止后台任务，也不会删除已有镜像或工作区。"
+        alert.addButton(withTitle: "移除")
+        alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        run("删除服务器", "cd \(ROOT) && ./scripts/resident.sh stop \(s.sshHost); ./scripts/resident.sh uninstall \(s.sshHost)") {
-            removeSSHBlock(s.sshHost)
-            if let i = self.config.servers.firstIndex(where: { $0.sshHost == s.sshHost }) { self.config.servers.remove(at: i) }
-            self.config.selected = max(0, min(self.config.selected, self.config.servers.count - 1))
-            saveConfig(self.config)
-            appendHistory("删除", s)
-            self.reloadServerUI(); self.refreshStatus()
-        }
-    }
-
-    @objc func onTogglePortForwarding(_ sender: Any?) {
-        guard let index = currentServerIndex, !busy else { syncPortForwardingControls(); return }
-        let previous = config.servers[index]
-        let enabled = (sender as? NSSwitch).map { $0.state == .on } ?? !previous.isPortForwardingEnabled
-        guard enabled != previous.isPortForwardingEnabled else { return }
-
-        var updated = config
-        updated.servers[index].portForwardingEnabled = enabled
-        do { try writeConfig(updated) }
-        catch {
-            syncPortForwardingControls()
-            actionLabel.stringValue = "无法保存端口映射设置：\(error.localizedDescription)"
-            return
-        }
-        config = updated
-        let s = config.servers[index]
-        for key in [previous.healthKey, s.healthKey] {
-            tunnelHealth.removeValue(forKey: key)
-            healthRequests.removeValue(forKey: key)
-        }
-        lastOK = false
-        statusPill.toolTip = nil
-        updateStatusPill(ok: nil, text: enabled ? "检查中…" : TunnelStatus.checkingSSH)
-
-        trafficGeneration += 1
-        trafficReadings.removeValue(forKey: s.sshHost)
-        if !enabled {
-            trafficQueue.async { self.trafficSampler.discard(host: s.sshHost) }
-        }
-
-        let action = enabled ? "开启端口映射" : "关闭端口映射"
-        busy = true
-        actionLabel.stringValue = "\(action)…"
-        if enabled, !s.hostName.isEmpty, !s.userName.isEmpty {
-            let err = writeSSHBlock(s, compression: compressionEnabled(s.sshHost))
-            if !err.isEmpty {
-                busy = false
-                actionLabel.stringValue = "未启动隧道：\(err)"
-                appendFeedback(actionLabel.stringValue, title: action)
-                appendHistory("\(action)失败", s)
-                refreshStatus()
+        switch ServerConfigPlan.removing(config: config, at: index, original: server) {
+        case .failure(let error):
+            showAction(error.message)
+        case .success(let candidate):
+            if let error = persistConfig(candidate) {
+                showAction(error)
                 return
             }
-        }
-
-        let mode = enabled ? "start" : "uninstall"
-        let cmd = residentCommand(mode, s)
-        DispatchQueue.global().async {
-            let (status, output) = shell(cmd, timeout: 30)
-            DispatchQueue.main.async {
-                var message = status == 0 ? "已\(action)" : "\(action)失败，详见日志"
-                if status != 0 && !enabled {
-                    var restored = self.config
-                    restored.servers[index].portForwardingEnabled = previous.portForwardingEnabled
-                    do {
-                        try writeConfig(restored)
-                        self.config = restored
-                    } catch {
-                        message += "（无法恢复开关设置）"
-                        self.appendFeedback(error.localizedDescription, title: action)
-                    }
-                }
-                self.busy = false
-                self.actionLabel.stringValue = message
-                self.appendFeedback(output.isEmpty ? message : output, title: action)
-                appendHistory(status == 0 ? action : "\(action)失败", s)
-                self.refreshStatus()
-                self.updateStatusBar()
-                if enabled { self.refreshTraffic() }
-            }
+            sshReachable = nil
+            sshDetail = ""
+            sshPreview = nil
+            sshPreviewError = ""
+            reloadServerUI()
+            refreshSSHPreview()
+            refreshSSHStatus()
+            refreshWorkspaceSizes()
+            onRefreshMagpieStatus()
+            showAction("已移除 \(server.name)；工作区、镜像和 SSH 配置保留")
         }
     }
 
-    func residentCommand(_ action: String, _ s: SavedServer) -> String {
-        "cd \(quoteShell(ROOT)) && ./scripts/resident.sh \(action) \(quoteShell(s.sshHost))"
+    @objc func onRefreshSSH() {
+        refreshSSHPreview()
+        refreshSSHStatus()
     }
-
-    private func tunnelActionServer() -> SavedServer? {
-        guard let s = current else { return nil }
-        guard s.isPortForwardingEnabled else {
-            actionLabel.stringValue = "端口映射已关闭，请先开启开关"
-            return nil
-        }
-        guard !busy else {
-            actionLabel.stringValue = "上一个操作还在进行，请稍候…"
-            return nil
-        }
-        return s
-    }
-
-    @objc func onStart() {
-        guard let s = tunnelActionServer() else { return }
-        touch(s, "启动")
-        run("启动隧道", residentCommand("start", s)) { self.refreshStatus() }
-    }
-
-    @objc func onStop() {
-        guard let s = tunnelActionServer() else { return }
-        touch(s, "停止")
-        run("停止隧道", residentCommand("stop", s)) { self.refreshStatus() }
-    }
-
-    @objc func onRestart() {
-        guard let s = tunnelActionServer() else { return }
-        touch(s, "重启")
-        run("重启隧道", residentCommand("stop", s) + "; " + residentCommand("start", s)) { self.refreshStatus() }
-    }
-
-    @objc func onHeal() {
-        guard let s = tunnelActionServer() else { return }
-        touch(s, "修复")
-        run("修复连接（清理残留会话并重启隧道）",
-            "cd \(ROOT) && ./scripts/heal.sh heal \(s.sshHost) \(s.probeHost)",
-            timeout: 220) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.refreshStatus() }
-                self.refreshLog()
-            }
-    }
-    @objc func onRefresh() { refreshStatus(); refreshLog() }
-    // MARK: 本机代理启动：确保 Clash/magpie，并以 --proxy-server 启动 ChatGPT（原独立启动器的功能）
 }

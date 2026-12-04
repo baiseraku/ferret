@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-01-01T00:00:00Z",
+  "cards": [
+    {
+      "id": "deepseek",
+      "status": "fresh",
+      "source": "deepseekOfficial",
+      "credentialSource": "dsh",
+      "sampledAt": "2026-01-01T00:00:00Z",
+      "checkedAt": "2026-01-01T00:00:00Z",
+      "errorCode": null,
+      "data": {
+        "available": true,
+        "balances": [
+          {
+            "currency": "CNY",
+            "total": "12.30",
+            "toppedUp": "10.00",
+            "granted": "2.30"
+          }
+        ]
+      }
+    },
+    {
+      "id": "codex",
+      "status": "stale",
+      "source": "codexSession",
+      "credentialSource": null,
+      "sampledAt": "2025-12-31T23:58:00Z",
+      "checkedAt": "2026-01-01T00:00:00Z",
+      "errorCode": "auth_failed",
+      "data": {
+        "plan": null,
+        "sessionAccountVerified": false,
+        "windows": [
+          {
+            "id": "primary",
+            "label": "5 小时",
+            "durationSeconds": 18000,
+            "remainingPercent": 62,
+            "resetsAt": "2026-01-01T01:00:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agy",
+      "status": "unavailable",
+      "source": null,
+      "credentialSource": null,
+      "sampledAt": null,
+      "checkedAt": "2026-01-01T00:00:00Z",
+      "errorCode": "missing_cli",
+      "data": null
+    },
+    {
+      "id": "minimax",
+      "status": "fresh",
+      "source": "minimaxTokenPlan",
+      "credentialSource": null,
+      "sampledAt": "2026-01-01T00:00:00Z",
+      "checkedAt": "2026-01-01T00:00:00Z",
+      "errorCode": null,
+      "data": {
+        "groups": [
+          {
+            "id": "group-1",
+            "kind": "text",
+            "available": true,
+            "windows": [
+              {
+                "id": "interval",
+                "durationSeconds": 18000,
+                "remainingPercent": 62,
+                "remainingCount": 620,
+                "totalCount": 1000,
+                "resetsAt": "2026-01-01T01:00:00Z",
+                "limitState": "limited",
+                "boostPermille": null
+              },
+              {
+                "id": "weekly",
+                "durationSeconds": 604800,
+                "remainingPercent": 40,
+                "remainingCount": 40,
+                "totalCount": 100,
+                "resetsAt": "2026-01-08T00:00:00Z",
+                "limitState": "limited",
+                "boostPermille": 2000
+              }
+            ]
+          },
+          {
+            "id": "group-2",
+            "kind": "video",
+            "available": false,
+            "windows": []
+          }
+        ]
+      }
+    }
+  ]
+}

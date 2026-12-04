@@ -3,8 +3,12 @@ import Cocoa
 extension AppDelegate {
     @objc func onWorkspaceScopeChanged() {
         guard let scope = workspaceView?.scope, !workspaceBusy else { return }
-        config.magpieScope = scope.indexOfSelectedItem == 1 ? "project" : "global"
-        if let error = persistWorkspaceConfig() { reportWorkspaceFeedback(error) }
+        var candidate = config
+        candidate.magpieScope = scope.indexOfSelectedItem == 1 ? "project" : "global"
+        if let error = persistConfig(candidate) {
+            scope.selectItem(at: config.workspaceMagpieScope == "project" ? 1 : 0)
+            reportWorkspaceFeedback(error)
+        }
     }
 
     @objc func onRefreshMagpieStatus() {

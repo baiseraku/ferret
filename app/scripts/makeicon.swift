@@ -1,109 +1,195 @@
+#!/usr/bin/env swift
 import AppKit
 
-// Apple 原生风格：白底圆角方形（squircle）+ 黑色字形（参照 ChatGPT / magpie 的白底黑标）
-// 字形：两条箭头组成的循环（上→右、下←左），表达「双向转发 / 隧道」
+private enum ArtworkError: Error {
+    case bitmap, cannotEncode
+}
 
-func squirclePath(in rect: NSRect, n: CGFloat = 5.0) -> NSBezierPath {
-    let path = NSBezierPath()
-    let steps = 720
-    let cx = rect.midX, cy = rect.midY
-    let a = rect.width / 2, b = rect.height / 2
-    for i in 0...steps {
-        let t = CGFloat(i) / CGFloat(steps) * 2 * .pi
-        let ct = cos(t), st = sin(t)
-        let x = cx + a * copysign(pow(abs(ct), 2 / n), ct)
-        let y = cy + b * copysign(pow(abs(st), 2 / n), st)
-        if i == 0 { path.move(to: NSPoint(x: x, y: y)) } else { path.line(to: NSPoint(x: x, y: y)) }
+private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+private let designSize: CGFloat = 1024
+
+private func rgb(_ hex: UInt32) -> CGColor {
+    CGColor(
+        srgbRed: CGFloat((hex >> 16) & 255) / 255,
+        green: CGFloat((hex >> 8) & 255) / 255,
+        blue: CGFloat(hex & 255) / 255,
+        alpha: 1
+    )
+}
+
+private extension CGMutablePath {
+    func move(_ x: CGFloat, _ y: CGFloat) { move(to: CGPoint(x: x, y: y)) }
+
+    func curve(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat, _ x: CGFloat, _ y: CGFloat) {
+        addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
     }
-    path.close()
+}
+
+private func platePath() -> CGPath {
+    let path = CGMutablePath()
+    path.move(296, 100)
+    path.addLine(to: CGPoint(x: 728, y: 100))
+    path.curve(847, 100, 924, 177, 924, 296)
+    path.addLine(to: CGPoint(x: 924, y: 728))
+    path.curve(924, 847, 847, 924, 728, 924)
+    path.addLine(to: CGPoint(x: 296, y: 924))
+    path.curve(177, 924, 100, 847, 100, 728)
+    path.addLine(to: CGPoint(x: 100, y: 296))
+    path.curve(100, 177, 177, 100, 296, 100)
+    path.closeSubpath()
     return path
 }
 
-func drawIcon(size S: CGFloat) -> NSImage {
-    let img = NSImage(size: NSSize(width: S, height: S))
-    img.lockFocus()
-    guard let ctx = NSGraphicsContext.current?.cgContext else { img.unlockFocus(); return img }
-    ctx.setShouldAntialias(true)
+private func ferretSilhouette() -> CGPath {
+    let path = CGMutablePath()
 
-    // macOS 图标留白
-    let inset = S * 0.09
-    let bodyRect = NSRect(x: inset, y: inset, width: S - inset * 2, height: S - inset * 2)
-    let body = squirclePath(in: bodyRect)
+    // Round ear, sloping brow and a short, blunt nose.
+    path.move(594, 403)
+    path.curve(608, 385, 623, 370, 638, 362)
+    path.curve(626, 347, 627, 323, 642, 312)
+    path.curve(655, 302, 680, 305, 691, 319)
+    path.curve(698, 328, 699, 341, 697, 348)
+    path.curve(731, 347, 762, 362, 785, 388)
+    path.curve(798, 401, 815, 406, 832, 411)
+    path.curve(847, 416, 844, 431, 834, 439)
+    path.curve(818, 450, 790, 455, 774, 456)
 
-    // 底部投影
-    let shadow = NSShadow()
-    shadow.shadowColor = NSColor(white: 0, alpha: 0.16)
-    shadow.shadowBlurRadius = S * 0.03
-    shadow.shadowOffset = NSSize(width: 0, height: -S * 0.010)
-    NSGraphicsContext.saveGraphicsState()
-    shadow.set()
-    NSColor.white.setFill()
-    body.fill()
-    NSGraphicsContext.restoreGraphicsState()
+    // The throat tucks into a narrow neck before the foreleg turns forward.
+    path.curve(750, 466, 736, 486, 723, 509)
+    path.curve(713, 527, 703, 543, 690, 553)
+    path.curve(692, 582, 701, 606, 728, 618)
+    path.curve(743, 626, 737, 642, 720, 642)
+    path.curve(675, 642, 650, 622, 634, 587)
+    path.curve(598, 609, 552, 624, 500, 627)
+    path.curve(471, 628, 443, 625, 418, 619)
+    path.curve(411, 645, 417, 666, 442, 680)
+    path.curve(455, 689, 451, 706, 433, 706)
+    path.curve(399, 706, 370, 685, 362, 656)
+    path.curve(358, 642, 357, 624, 359, 605)
 
-    // 白底极轻渐变（更接近系统白底图标）
-    NSGraphicsContext.saveGraphicsState()
-    body.addClip()
-    let g = NSGradient(colors: [NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1),
-                                NSColor(srgbRed: 0.957, green: 0.957, blue: 0.969, alpha: 1)])!
-    g.draw(in: bodyRect, angle: -90)
-    NSGraphicsContext.restoreGraphicsState()
+    // Long, tapering tail sweeps up at the opposite end of the body.
+    path.curve(311, 598, 263, 578, 227, 543)
+    path.curve(188, 504, 174, 447, 188, 407)
+    path.curve(193, 393, 204, 395, 207, 409)
+    path.curve(215, 452, 234, 485, 268, 504)
+    path.curve(295, 520, 323, 523, 349, 514)
+    path.curve(384, 461, 444, 440, 518, 440)
+    path.curve(551, 440, 573, 424, 594, 403)
+    path.closeSubpath()
+    return path
+}
 
-    // 极细内描边（系统白底图标常见的一道浅边）
-    NSGraphicsContext.saveGraphicsState()
-    body.addClip()
-    body.lineWidth = max(1, S * 0.004)
-    NSColor(srgbRed: 0.80, green: 0.80, blue: 0.83, alpha: 0.55).setStroke()
-    body.stroke()
-    NSGraphicsContext.restoreGraphicsState()
+private func faceMark(small: Bool) -> CGPath {
+    let path = CGMutablePath()
+    path.move(654, 398)
+    path.curve(677, 373, 723, 370, 755, 392)
+    path.curve(774, 406, 790, 415, 819, 421)
+    path.curve(800, 433, 771, 431, 749, 442)
+    path.curve(726, 453, 719, 479, 691, small ? 486 : 478)
+    path.curve(673, 477, 658, 470, 648, 460)
+    path.curve(669, 450, 671, 438, 665, 429)
+    path.curve(659, 421, 650, 418, 643, 415)
+    path.curve(644, 408, 649, 402, 654, 398)
+    path.closeSubpath()
+    return path
+}
 
-    // 字形：两条水平箭头（上→右、下←左），线条加粗以在白底上更醒目
-    NSGraphicsContext.saveGraphicsState()
-    body.addClip()
-    let black = NSColor(srgbRed: 0.114, green: 0.114, blue: 0.121, alpha: 1)   // #1D1D1F
-    let x0 = S * 0.285, x1 = S * 0.700
-    let stroke = S * 0.058
-    let headW = S * 0.118, headH = S * 0.112
-    let yTop = S * 0.572, yBot = S * 0.428
+private func fill(_ path: CGPath, color: CGColor, in context: CGContext) {
+    context.addPath(path)
+    context.setFillColor(color)
+    context.fillPath()
+}
 
-    func arrow(cy: CGFloat, toRight: Bool) {
-        // 箭头尖与底边（三角形）
-        let tipX = toRight ? x1 + headW * 0.30 : x0 - headW * 0.30
-        let baseX = toRight ? tipX - headW : tipX + headW
-        let shaftEnd = baseX
-        let shaftStart = toRight ? x0 : x1
+private func renderIcon(pixels: Int) throws -> CGImage {
+    guard let context = CGContext(
+        data: nil, width: pixels, height: pixels,
+        bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { throw ArtworkError.bitmap }
 
-        let shaft = NSBezierPath()
-        shaft.lineWidth = stroke
-        shaft.lineCapStyle = .round
-        shaft.move(to: NSPoint(x: shaftStart, y: cy))
-        shaft.line(to: NSPoint(x: shaftEnd, y: cy))
-        black.setStroke(); shaft.stroke()
+    context.translateBy(x: 0, y: CGFloat(pixels))
+    let ratio = CGFloat(pixels) / designSize
+    context.scaleBy(x: ratio, y: -ratio)
 
-        let head = NSBezierPath()
-        head.move(to: NSPoint(x: tipX, y: cy))
-        head.line(to: NSPoint(x: baseX, y: cy + headH / 2))
-        head.line(to: NSPoint(x: baseX, y: cy - headH / 2))
-        head.close()
-        black.setFill(); head.fill()
+    let plate = platePath()
+    context.saveGState()
+    context.addPath(plate)
+    context.clip()
+    let paper = CGGradient(
+        colorsSpace: colorSpace, colors: [rgb(0xF5F3EA), rgb(0xE7E5D9)] as CFArray,
+        locations: [0, 1]
+    )!
+    context.drawLinearGradient(paper, start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
+    context.restoreGState()
+
+    if pixels >= 128 {
+        context.addPath(plate)
+        context.setStrokeColor(rgb(0xD9D7CB))
+        context.setLineWidth(1.5)
+        context.strokePath()
     }
-    arrow(cy: yTop, toRight: true)
-    arrow(cy: yBot, toRight: false)
 
-    NSGraphicsContext.restoreGraphicsState()
-    img.unlockFocus()
-    return img
+    let small = pixels <= 32
+    let subjectScale: CGFloat = 1.22
+    context.translateBy(x: 512, y: 512)
+    context.scaleBy(x: subjectScale, y: subjectScale)
+    context.translateBy(x: -512, y: -506)
+    context.setBlendMode(.sourceAtop)
+    let ink = rgb(0x293238)
+    fill(ferretSilhouette(), color: ink, in: context)
+    fill(faceMark(small: small), color: rgb(0xF3F0E1), in: context)
+
+    let eye: CGFloat = pixels == 16 ? 46 : (small ? 31 : 25)
+    context.setFillColor(ink)
+    context.fillEllipse(in: CGRect(x: 719 - eye / 2, y: 413 - eye / 2, width: eye, height: eye))
+
+    if pixels >= 64 {
+        let ear = CGMutablePath()
+        ear.move(644, 346)
+        ear.curve(640, 332, 654, 321, 667, 325)
+        ear.curve(677, 327, 684, 334, 681, 342)
+        ear.curve(670, 339, 658, 340, 644, 346)
+        ear.closeSubpath()
+        fill(ear, color: rgb(0xA89C86), in: context)
+    }
+
+    guard let image = context.makeImage() else { throw ArtworkError.bitmap }
+    return image
 }
 
-let outDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "./build/AppIcon.iconset"
-try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-let specs: [(Int, String)] = [(16,"icon_16x16"),(32,"icon_16x16@2x"),(32,"icon_32x32"),(64,"icon_32x32@2x"),
-                              (128,"icon_128x128"),(256,"icon_128x128@2x"),(256,"icon_256x256"),
-                              (512,"icon_256x256@2x"),(512,"icon_512x512"),(1024,"icon_512x512@2x")]
-for (px, name) in specs {
-    let img = drawIcon(size: CGFloat(px))
-    guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-          let png = rep.representation(using: .png, properties: [:]) else { continue }
-    try? png.write(to: URL(fileURLWithPath: "\(outDir)/\(name).png"))
+private func png(_ image: CGImage) throws -> Data {
+    guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+        throw ArtworkError.cannotEncode
+    }
+    return data
 }
-print("iconset 生成完成: \(outDir)")
+
+private let arguments = Array(CommandLine.arguments.dropFirst())
+guard arguments.count <= 2 else {
+    FileHandle.standardError.write(Data("Usage: makeicon.swift [AppIcon.iconset] [preview-directory]\n".utf8))
+    exit(64)
+}
+private let iconset = URL(fileURLWithPath: arguments.first ?? "AppIcon.iconset", isDirectory: true)
+private let previews = arguments.dropFirst().first.map { URL(fileURLWithPath: $0, isDirectory: true) }
+
+try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+if let previews { try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true) }
+
+private var images = [Int: Data]()
+for points in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let pixels = points * scale
+        let data: Data
+        if let rendered = images[pixels] {
+            data = rendered
+        } else {
+            data = try png(renderIcon(pixels: pixels))
+            images[pixels] = data
+        }
+        let suffix = scale == 2 ? "@2x" : ""
+        try data.write(to: iconset.appendingPathComponent("icon_\(points)x\(points)\(suffix).png"), options: .atomic)
+        if let previews, [16, 32, 64, 256, 1024].contains(pixels) {
+            try data.write(to: previews.appendingPathComponent("Ferret-\(pixels).png"), options: .atomic)
+        }
+    }
+}

@@ -1,100 +1,84 @@
 # Ferret
 
-一个 macOS 小工具（名字取自雪貂：天生在隧道里穿行）：用 **launchd 常驻 SSH 反向隧道**，把远程服务器的模型网关（magpie `3425`）和出网代理（`58922`）转发回本机；并提供一个图形界面管理多台服务器、查看连接历史、监测远端代理分流。
+Ferret 是一个 macOS 小工具，专注于三件事：
 
-## 菜单栏
+1. 管理远端工作区镜像（把远端目录同步到本机，供 Codex、Claude 等 Agent 使用）；
+2. 添加、编辑、删除 SSH 服务器记录；
+3. 展示本机网络代理是否通畅；
+4. 在菜单栏面板查看 DeepSeek、Codex 和 Antigravity 的额度状态。
 
-点击 macOS 菜单栏中的双向箭头，可查看当前所选服务器的连接状态和最近一分钟的 SSH 流量。橙色为上传，蓝色为下载，每秒更新；曲线平滑连接实际采样点，断线或采样失败时留空。
+界面瘦身之后，主窗口直接打开远端工作区；服务器只是工作区的绑定键，SSH 的 HostName、端口、用户名、密钥和跳板全部交给 OpenSSH 配置。
 
-菜单下方提供「启动 ChatGPT」「打开 Ferret」「随窗口隐藏 Dock 图标」和退出。「启动 ChatGPT」与主窗口按钮使用相同的代理启动方式。Dock 开关默认开启：关闭、最小化或隐藏主窗口后隐藏 Dock 图标，从菜单打开窗口时恢复。退出 Ferret 后，launchd 常驻隧道仍继续运行。
+## 功能
 
-流量按本机视角统计，为模型与代理共用 SSH 连接的合计，排除本机回环连接；「本次监控累计」只累计应用实际观测到的增量，SSH 重连时保留。通过代理命令转接、无法采集外部连接字节数时，流量显示为不可用。
+### 服务器
 
-也可在应用菜单中选择「连接状态与流量」（⇧⌘T）展开菜单，「窗口」菜单支持最小化（⌘M）和关闭窗口（⌘W）。
+- 添加或编辑时填写显示名和「SSH 别名或登录目标」（`probeHost`），校验规则与远端 CLI 的 `validate_host` 一致。
+- 后台运行 `ssh -G <目标>` 预览 HostName、User、Port 和 IdentityFile；提供「打开 SSH 配置」与「刷新预览」。
+- 已有镜像绑定某个登录目标时，编辑只允许改显示名，登录键锁定。
+- 删除服务器只删除 Ferret 配置里的记录，不会修改 `~/.ssh/config`，不会动镜像、工作区或后台任务。
+- SSH 检查使用后台参数化调用，外层 12 秒超时；切换服务器或编辑目标后，旧结果会被丢弃。
+
+### 远端工作区
+
+- 保留镜像根目录、按服务器筛选、新建远端镜像、打开目录、远端终端、刷新规则、清缓存和彻底删除。
+- 保留 Magpie 全局/项目范围与 MCP、Hook 注册操作。
+- 服务器列表为空时默认展示全部镜像，并禁用「新建远端镜像」。
+
+### 本机网络代理
+
+- 侧栏底部显示状态点、摘要、模式和「刷新 / 设置」。
+- 自动模式按 TUN、系统代理、手动代理的顺序识别来源；手动模式支持 `http`、`https`、`socks5h`。
+- 结果包含模式、地址或接口、延迟、失败原因和检查时间；完整明细在提示中。
+- 主窗口可见且非休眠时每 30 秒检查一次；隐藏、最小化或休眠时暂停。
+- 菜单栏保留单色图标、SSH 状态、代理状态、刷新代理、打开 Ferret 和退出。
+
+### 状态栏额度面板
+
+- 左键菜单栏 Ferret 图标打开 336 pt 原生 `NSPopover`；右键弹出「刷新代理 / 打开主窗口 / 退出」。
+- 面板顶部是刷新、打开主窗口、退出；下方两行显示当前服务器 SSH 和本机代理状态。
+- 三张固定小卡片：DeepSeek 官方余额（多币种）、Codex 额度窗口（会话快照单独标注）、Antigravity 模型组额度。
+- 打开时先显示内存或磁盘缓存，再后台执行 `python3 -B quota/cli.py read --stream`；刷新按钮强制重查。
+- 状态、进度、重置倒计时和错误短句都在卡片内显示；面板可见时每分钟更新倒计时，关闭即停。
 
 ## 组件
 
 | 组件 | 说明 |
 | --- | --- |
 | `app/` | Swift + AppKit 图形界面（`Ferret.app`） |
-| `scripts/resident.sh` | 管理每台服务器一个的 launchd 常驻隧道（`local.remotetunnel.tunnel-<host>`） |
-| `scripts/tunnel-resident.sh` | 常驻 ssh 进程本体（断线重连） |
-| `scripts/routing-report.sh` | 在远端生成"代理分流报告"（OpenAI 走隧道 / 其余直连） |
+| `scripts/remote_mcp/` | 工作区 CLI、远端 MCP 服务、绑定与缓存实现 |
+| `scripts/quota/` | 三路额度采集、缓存与 NDJSON 流式输出；随应用打包到 `Contents/Resources/quota/` |
+| `scripts/remote_plugin/` | Magpie 插件与工作区 hook |
 
-## 工作原理
-
-```
-[本机]                                  [远程服务器]
-magpie 3425  ◀── RemoteForward 3425 ── 127.0.0.1:3425（模型网关 / MCP）
-Clash 7897   ◀── RemoteForward 58922 ─ 127.0.0.1:58922（mihomo 的上游代理）
-                              mihomo 7890（服务器本地规则代理）
-                                ├ OpenAI/chatgpt 域名 → 58922 → 本机 Clash
-                                └ 其余 → 服务器直连
-```
-
-常驻 ssh 由 launchd 的 `KeepAlive` 守护；服务器 sshd 建议开启
-`ClientAliveInterval 15` / `ClientAliveCountMax 3`，这样断网后的旧会话会在约 45 秒内被回收、释放转发端口。
-
-## 使用
-
-### 1. 构建与安装
+## 构建、测试与安装
 
 ```bash
 cd app
-./scripts/build.sh      # 生成 build/Ferret.app
-./scripts/install.sh    # 安装到 /Applications
+./scripts/build.sh      # 生成干净暂存包 build/Ferret.app
+./scripts/test.sh       # Swift 配置/SSH/代理测试 + Python 远端工作区测试
+./scripts/install.sh    # 备份旧包后全包替换到 /Applications
 ```
 
-### 2. 在界面里添加服务器
+构建与测试共同链接 `Cocoa` 和 `Network`。应用包包含图标、`remote_mcp/`、`remote_plugin/` 和 `quota/`。
 
-填：显示名、隧道 Host（本机 `~/.ssh/config` 里新建的别名）、探测 Host（登录服务器用的别名）、
-以及 SSH 主机名 / 端口 / 用户名 / 私钥、两个远端端口和本机 magpie、Clash 端口。
+## 配置
 
-「保存并重启」会：
+配置文件位于 `~/Library/Application Support/Ferret/config.json`。
 
-1. 在 `~/.ssh/config` 写入带标记的 Host 段（`RemoteForward` 两条）；
-2. 为目标 Host 创建/重启 launchd 常驻隧道。
+- 兼容旧的 `servers`、`selected`、`workspaces`、`mirrorRoot`、`magpieScope`、端口和开关字段；代理设置是新增的 `proxyMode` / `proxyURL`。
+- 空的 `servers: []` 是合法状态；旧版单服务器配置只在缺少 `servers` 时尝试迁移。
+- 首次成功修改前会保留一次 `config.json.bak`。
+- 配置文件损坏时应用会明确报错并暂停保存，不会覆盖原文件。
+- 应用打开时不会回写配置。
 
-### 3. 命令行管理（可选）
-
-```bash
-./scripts/resident.sh install my-tunnel   # 安装并启动
-./scripts/resident.sh status  my-tunnel
-./scripts/resident.sh stop    my-tunnel
-./scripts/routing-report.sh   my-server   # 远端分流报告
-```
-
-### 4. 新服务器初始化（内置说明 + 依赖检查）
-
-「服务器初始化说明」标签页内置一段可复制的任务说明（目标、步骤、验收、约束、回滚，STC 风格），
-会自动带上当前服务器的探测 Host 与远端端口；点「复制给 agent」后可整段粘贴给任意 agent 去配置服务器。
-「检查服务器依赖」会 ssh 到该服务器检查 codex / mihomo / network.env / 模型接口 / OpenAI / GitHub / base_url / sshd keepalive。
-
-### 5. 日志与连接历史
-
-界面上的启动/停止/切换/检测等操作会写入 `log/history.log`；界面可「查看历史」「清空历史」。
-
-### 6. 对比和更新 Skills
-
-在「同步」页核对本机和服务器的 Skills 路径，点击「对比 Skills…」。列表显示两端总数、各端独有项和内容不同的同名项。选中一项可看版本和增删改的文件，再从下拉菜单查看文字差异。没有写版本号的技能也会按文件内容比较。
-
-选中本机独有或有差异的技能，可以安装或更新到当前服务器。更新前会核对对比结果，目标端旧版本会备份到 Skills 目录下的 `.cache/ferret-skill-updates/`。单项操作只处理选中的技能。对比使用两端的 Python 3 和现有 SSH 连接配置。
-
-### 7. 同步模型
-
-在「同步」页核对清单来源和目标路径，点击「同步模型」。Ferret 会刷新模型清单，保留同名模型在服务器上配置的自动审批路由，并补回本机清单缺少的审批模型条目。同步使用两端的 Python 3。
+Ferret 从不写 `~/.ssh/config`。旧版本可能安装过 `local.ferret.tunnel-*` LaunchAgent 或 `ferret-resident`；升级不会自动停止它们，需要时请按任务标签单独核对和下线。
 
 ## 服务器端前置条件
 
-- 能免密 SSH 登录，且 `~/.ssh/config` 有对应别名；
-- 远程 `127.0.0.1:3425` 提供 magpie 网关（模型 `/v1`、MCP `/mcp`）；
-- 远程 `127.0.0.1:58922` 是 mihomo 的上游，mihomo 监听 `127.0.0.1:7890` 并按域名分流；
-- 建议 sshd 开启 `ClientAliveInterval`，避免旧会话占着转发端口。
+- 本机 OpenSSH 能免密登录，`~/.ssh/config` 里有对应别名或可直接使用 `user@host`；
+- 远端工作区目录可读写；
+- 需要 Magpie 集成时，服务器上已安装对应 CLI。
 
 ## 许可
 
-自用脚本，按需修改。
-
-开发进度和验证记录见 [Ferret 交接记录](HANDOFF.md)。
-
-仓库：https://github.com/baiseraku/ferret
+自用脚本，按需修改。开发进度见 [HANDOFF.md](HANDOFF.md)。
