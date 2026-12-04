@@ -65,6 +65,36 @@ final class BorderedScrollView: NSScrollView {
     }
 }
 
+final class VerticalScrollView: NSScrollView {
+    let body = FlippedScrollDocument()
+
+    init() {
+        super.init(frame: .zero)
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        translatesAutoresizingMaskIntoConstraints = false
+        documentView = body
+        body.translatesAutoresizingMaskIntoConstraints = false
+
+        let preferredHeight = body.heightAnchor.constraint(equalTo: contentView.heightAnchor)
+        preferredHeight.priority = .fittingSizeCompression
+        NSLayoutConstraint.activate([
+            body.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            body.topAnchor.constraint(equalTo: contentView.topAnchor),
+            body.widthAnchor.constraint(equalTo: contentView.widthAnchor),
+            body.heightAnchor.constraint(greaterThanOrEqualTo: contentView.heightAnchor),
+            preferredHeight,
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+final class FlippedScrollDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
 final class CardView: AdaptiveView {
     init(fill: NSColor = Theme.cardBG, radius: CGFloat = 10, bordered: Bool = true) {
         super.init(frame: .zero)
@@ -90,7 +120,7 @@ final class ServerRowView: NSView {
         dot.layer?.cornerRadius = 4
         nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
         nameLabel.lineBreakMode = .byTruncatingTail
-        subLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        subLabel.font = .systemFont(ofSize: 12, weight: .regular)
         subLabel.textColor = .secondaryLabelColor
         subLabel.lineBreakMode = .byTruncatingTail
         for v in [dot, nameLabel, subLabel] {

@@ -127,6 +127,11 @@ final class TunnelTrafficSampler {
         wrappers.removeAll()
     }
 
+    func discard(host: String) {
+        histories.removeValue(forKey: host)
+        wrappers.removeValue(forKey: host)
+    }
+
     // 由同一串行队列调用；每次把所有已配置隧道一起采样，切换服务器不会串用流量。
     func sample(hosts: [String]) -> [String: TunnelTraffic] {
         let hosts = Set(hosts)

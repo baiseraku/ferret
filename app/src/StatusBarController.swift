@@ -1,17 +1,14 @@
 import Cocoa
 
-struct TunnelHealth {
-    var ok: Bool?
-    var text: String
-    var checkedAt = Date()
-}
-
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private let summary = StatusSummaryView()
+    private let portForwarding = NSMenuItem(title: "端口映射", action: #selector(togglePortForwarding), keyEquivalent: "")
     private let dockOption = NSMenuItem(title: "随窗口隐藏 Dock 图标", action: #selector(toggleDock), keyEquivalent: "")
     var onLaunchChatGPT: (() -> Void)?
+    var onLaunchAntigravity: (() -> Void)?
+    var onTogglePortForwarding: (() -> Void)?
     var onShowWindow: (() -> Void)?
     var onToggleDock: (() -> Void)?
     var onMenuOpen: (() -> Void)?
@@ -33,6 +30,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let chatGPT = NSMenuItem(title: "启动 ChatGPT", action: #selector(launchChatGPT), keyEquivalent: "")
         chatGPT.target = self
         menu.addItem(chatGPT)
+        let antigravity = NSMenuItem(title: "启动 Antigravity", action: #selector(launchAntigravity), keyEquivalent: "")
+        antigravity.target = self
+        menu.addItem(antigravity)
+        portForwarding.target = self
+        menu.addItem(portForwarding)
         let open = NSMenuItem(title: "打开 Ferret", action: #selector(showWindow), keyEquivalent: "0")
         open.target = self
         menu.addItem(open)
@@ -45,7 +47,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         quit.toolTip = "退出界面和菜单栏；launchd 常驻隧道继续运行"
         menu.addItem(quit)
         item.menu = menu
-        update(serverName: nil, health: nil, traffic: nil)
+        update(serverName: nil, portForwardingEnabled: false, busy: false, health: nil, traffic: nil)
     }
 
     static func bytes(_ value: Double) -> String {
@@ -56,25 +58,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         return String(format: unit == 0 ? "%.0f %@" : "%.1f %@", amount, units[unit])
     }
 
-    func update(serverName: String?, health: TunnelHealth?, traffic: TunnelTraffic?) {
+    func update(serverName: String?, portForwardingEnabled: Bool, busy: Bool, health: TunnelHealth?, traffic reading: TunnelTraffic?) {
+        portForwarding.state = portForwardingEnabled ? .on : .off
+        portForwarding.isEnabled = serverName != nil && !busy
+        let traffic = portForwardingEnabled ? reading : nil
         summary.heading.stringValue = serverName.map { "Ferret · " + $0 } ?? "Ferret"
-        var status = "检查连接中…"
-        var ok: Bool?
-        if serverName == nil {
-            status = "未配置服务器"
-        } else if let traffic = traffic, traffic.state == .stopped {
-            status = "未连接 · 隧道未启动"
-            ok = false
-        } else if let traffic = traffic, traffic.state == .connecting {
-            status = "连接中 · 等待 SSH 隧道"
-        } else if let health = health, Date().timeIntervalSince(health.checkedAt) < 65 {
-            status = health.text
-            ok = health.ok
-        } else if traffic?.state == .running {
-            status = "SSH 运行中 · 等待网关检查"
-        } else if traffic?.state == .unavailable {
-            status = "连接状态暂不可用"
-        }
+        let (ok, status) = TunnelStatus.menuStatus(hasServer: serverName != nil, portForwardingEnabled: portForwardingEnabled,
+                                                  health: health, trafficState: traffic?.state)
         summary.connection.stringValue = "●  " + status
         summary.connection.textColor = ok.map { $0 ? Theme.menuGreen : Theme.menuOrange } ?? .textColor
         item.button?.toolTip = "Ferret · \(serverName ?? "未配置服务器")\n\(status)"
@@ -82,7 +72,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let rate: (Double?) -> String = { $0.map { Self.bytes($0) + "/s" } ?? "—" }
         summary.upload.stringValue = "↑ 上传    " + rate(traffic?.uploadRate)
         summary.download.stringValue = "↓ 下载    " + rate(traffic?.downloadRate)
-        summary.total.stringValue = "本次监控累计  ↑ \(Self.bytes(Double(traffic?.uploaded ?? 0)))  ↓ \(Self.bytes(Double(traffic?.downloaded ?? 0)))"
+        let uploadTotal = portForwardingEnabled ? Self.bytes(Double(traffic?.uploaded ?? 0)) : "—"
+        let downloadTotal = portForwardingEnabled ? Self.bytes(Double(traffic?.downloaded ?? 0)) : "—"
+        summary.total.stringValue = "本次监控累计  ↑ \(uploadTotal)  ↓ \(downloadTotal)"
     }
 
     func showMenu() {
@@ -91,6 +83,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) { onMenuOpen?() }
     @objc private func launchChatGPT() { DispatchQueue.main.async { [weak self] in self?.onLaunchChatGPT?() } }
+    @objc private func launchAntigravity() { DispatchQueue.main.async { [weak self] in self?.onLaunchAntigravity?() } }
+    @objc private func togglePortForwarding() { onTogglePortForwarding?() }
     @objc private func showWindow() { DispatchQueue.main.async { [weak self] in self?.onShowWindow?() } }
     @objc private func toggleDock() { DispatchQueue.main.async { [weak self] in self?.onToggleDock?() } }
 }

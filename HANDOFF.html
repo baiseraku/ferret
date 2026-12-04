@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交接文档 — Ferret</title>
+<style>
+  :root { --ink:#1a1a1a; --muted:#667; --line:#d8dce8; --bg:#fafafa; --accent:#2563eb; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         color: var(--ink); background: var(--bg); margin: 0; line-height: 1.75; }
+  main { max-width: 880px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+  h1 { font-size: 1.6rem; border-bottom: 3px solid var(--accent); padding-bottom: .4rem; }
+  h2 { font-size: 1.2rem; margin-top: 2.4rem; border-left: 4px solid var(--accent); padding-left: .6rem; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; background: #fff; font-size: .95rem; }
+  th, td { border: 1px solid var(--line); padding: .45rem .65rem; text-align: left; vertical-align: top; }
+  th { background: #eef2ff; }
+  code { background: #eceefc; padding: .1rem .35rem; border-radius: 4px; font-size: .9em; word-break: break-all; }
+  pre { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: .8rem 1rem; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  .meta td:first-child { width: 9em; background: #eef2ff; font-weight: 600; }
+  .confirmed { color: #047857; font-weight: 600; }
+  .assumed { color: #b45309; font-weight: 600; }
+  .unknown { color: #9f1239; font-weight: 600; }
+  .st-done::before { content: "✅ "; }
+  .st-wip::before { content: "🔄 "; }
+  .st-blocked::before { content: "⛔ "; }
+  .st-todo::before { content: "⏭️ "; }
+  .note { color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body><main>
+<h1>交接文档：Ferret</h1>
+<table class="meta">
+<tr><th>交接时间</th><td><time datetime="2026-11-16">2026-11-16</time></td></tr>
+<tr><th>交接方向</th><td>菜单启动 ChatGPT 条目会话 → 后续维护 agent</td></tr>
+<tr><th>当前阶段</th><td>菜单已新增「启动 ChatGPT」，复用主窗口代理启动动作；构建、签名、安装和重启完成。CUA 已确认主窗口可读，但未能展开系统状态菜单。</td></tr>
+<tr><th>下一步起点</th><td>本次菜单入口任务已完成，证据见 <code>log/menu-chatgpt-validation.md</code>。后续若验证实际点击，从运行中的 <code>/Applications/Ferret.app</code> 菜单栏双向箭头开始。</td></tr>
+<tr><th>文档状态</th><td>本次任务已完成；保留此前未提交改动，未提交 Git</td></tr>
+</table>
+<section id="snapshot"><h2>1. 状态快照（必读，最优先）</h2>
+<ul>
+<li class="st-done">2026-11-16：下拉菜单在「打开 Ferret」上方新增「启动 ChatGPT」。回调复用 <code>ChatGPTLauncher.swift</code> 的 <code>onLaunchChatGPT()</code>，菜单收起后异步执行。已构建、安装并重启，签名与安装哈希核对通过；两个修改源码均低于 20 KB。证据见 <code>log/menu-chatgpt-validation.md</code>。</li>
+<li class="st-done">2026-11-15：菜单彩色小字与绿色状态字已调整，原生信息区浅深色前后预览见 <code>app/build/menu-readability/</code>（示例数据）。31 项检查通过；原 113,459 字节 <code>main.swift</code> 已按功能拆分，全部应用源码不超过 20,000 字节。已重新构建、安装并正常退出/打开 Ferret，安装与构建二进制哈希一致。证据见 <code>log/menu-readability-validation.md</code>。</li>
+<li class="st-done">原生菜单栏、当前连接状态、最近一分钟的上传/下载平滑曲线、每秒采样、监控累计量和 Dock 随窗口隐藏开关已实现，安装于 <code>/Applications/Ferret.app</code>。</li>
+<li class="st-done">按用户追加要求，信息区改为普通视图以保持正常对比度；删除两行刷新/统计口径说明；横轴为「60 秒前、30 秒前、现在」。</li>
+<li class="st-done">构建、安装签名、31 项逻辑检查、真实隧道连续采样和 diff 格式检查通过。记录见 <code>log/menu-bar-validation.md</code>。</li>
+<li class="st-wip">CUA 已能读取最终应用主窗口，但未成功展开和捕获状态菜单，Dock 无可读树；不可声称完整 GUI 验收通过。日志文件打开的底层阻塞原因未判定，最终已移至后台，不再阻塞窗口。</li>
+<li class="st-todo">进一步验证菜单外观与关闭/最小化/隐藏/恢复、Dock 开关组合，并定位日志文件打开阻塞；不要自动停止真实隧道。</li>
+</ul></section>
+<section id="goal"><h2>2. 目标、范围与验收标准</h2>
+<ul>
+<li><b>原始需求：</b>「支持点击出现下拉菜单，菜单顶部简要显示当前连接状态，并在下面显示SSH模型隧道的流量监控（上传/下载），再下面有打开ferret窗口的选项，并且支持和magpie一样跟随窗口隐藏dock栏」。</li>
+<li><b>范围：</b>原生 NSStatusItem 菜单，当前选择服务器的连接状态与上下行速率、监控累计量；所有配置隧道后台采样；可持久保存的 Dock 随窗口隐藏开关，默认开启。</li>
+<li><b>追加要求：</b>最近一分钟曲线；每秒更新；平滑而非折线；横轴无负号；不可点击区域不使用禁用项的半透明效果，改用字号、字重、分隔线区分；删除「每 2 秒更新 · 上传至服务器 / 下载到本机」和「模型与代理合计 · 本机视角」两行。</li>
+<li><b>2026-11-15 要求：</b>提高控制栏菜单彩色文字的可读性，绿色也不易读；保留颜色区分，分别调整浅色与深色外观并略微加粗。</li>
+<li><b>2026-11-16 要求：</b>在控制栏下拉菜单加入「启动 ChatGPT」，与主窗口使用相同启动动作。</li>
+<li><b>验收标准：</b>构建和签名验证通过；菜单顺序符合需求；计数器重置不产生错误峰值；关闭、最小化、隐藏后 Dock 消失，菜单可恢复窗口与 Dock；退出应用保留 launchd 隧道。</li>
+</ul></section>
+<section id="files"><h2>3. 目录与关键文件</h2>
+<table><thead><tr><th>路径</th><th>用途 / 状态</th><th>输入来源 / 输出去向</th></tr></thead><tbody>
+<tr><td><code>app/src/main.swift</code>、<code>app/src/AppDelegate.swift</code></td><td>108 字节启动入口；应用状态与启动生命周期</td><td>读取既有配置；不改变 SSH 托管方式</td></tr>
+<tr><td><code>app/src/Theme.swift</code>、<code>app/src/UIComponents.swift</code></td><td>动态配色与通用原生控件</td><td>菜单绿/橙/蓝各有浅深色值，设计偏好见 <code>DESIGN.md</code></td></tr>
+<tr><td><code>app/src/WindowUI.swift</code>、<code>app/src/TunnelSettingsView.swift</code>、<code>app/src/ReportSetupViews.swift</code>、<code>app/src/SyncSettingsView.swift</code></td><td>主窗口与四个标签页视图</td><td>从旧 buildUI 按功能提取；布局约束保持</td></tr>
+<tr><td><code>app/src/AppMenu.swift</code>、<code>app/src/AppHealth.swift</code>、<code>app/src/AppLog.swift</code></td><td>菜单与 Dock 生命周期、健康检查、后台日志读取</td><td>日志读取阻塞的后续定位入口为 <code>AppLog.swift:31</code></td></tr>
+<tr><td><code>app/src/Configuration.swift</code>、<code>app/src/SystemSupport.swift</code>、<code>app/src/ServerSelection.swift</code>、<code>app/src/ServerActions.swift</code>、<code>app/src/AppActions.swift</code>、<code>app/src/AppSync.swift</code>、<code>app/src/ChatGPTLauncher.swift</code></td><td>从旧主文件提取的配置、系统辅助、服务器与同步操作</td><td>同一 Swift 模块，使用 AppDelegate 扩展衔接</td></tr>
+<tr><td><code>app/src/StatusBarController.swift</code></td><td>原生菜单、状态更新与操作项</td><td>当前服务器、健康检查与流量快照</td></tr>
+<tr><td><code>app/src/StatusSummaryView.swift</code></td><td>正常对比度的信息视图</td><td>使用普通 NSTextField，不采用 disabled 菜单项</td></tr>
+<tr><td><code>app/src/TrafficChartView.swift</code>、<code>app/src/TrafficCurve.swift</code></td><td>最近 60 秒双曲线与受限单调三次插值</td><td>真实采样点；断点留空，插值不产生额外峰值</td></tr>
+<tr><td><code>app/tests/TunnelTrafficTests.swift</code>、<code>app/scripts/test.sh</code></td><td>31 项逻辑检查与可选 --live 实测</td><td>测试二进制输出到 <code>app/build/tests/</code></td></tr>
+<tr><td><code>app/src/TunnelTraffic.swift</code></td><td>新增后台进程发现、nettop CSV 解析、速率与累计量</td><td>launchctl → wrapper 的 ssh 子进程 → nettop 外部接口</td></tr>
+<tr><td><code>app/scripts/build.sh</code></td><td>编译全部 Swift 源码</td><td>输出 <code>app/build/Ferret.app</code></td></tr>
+<tr><td><code>app/scripts/install.sh</code></td><td>安装与备份</td><td>备份到 <code>app/.cache/backup/</code>，安装到 <code>/Applications/Ferret.app</code></td></tr>
+<tr><td><code>scripts/resident.sh</code>、<code>scripts/tunnel-resident.sh</code></td><td>现有 launchd 与 SSH 常驻脚本</td><td>本次功能以只读方式观测它们</td></tr>
+</tbody></table></section>
+<section id="env"><h2>4. 环境依赖与运行 / 复现方法</h2>
+<pre><code>cd /Users/seraku/Documents/DSH/ferret
+CLANG_MODULE_CACHE_PATH="$PWD/.cache/swift-module-cache" bash app/scripts/build.sh
+# 安装（执行前先检查已安装应用）
+bash app/scripts/install.sh</code></pre>
+<ul><li><b>依赖：</b>macOS、Command Line Tools 的 swiftc、Cocoa；系统 ps、launchctl、nettop。无新增第三方依赖。</li>
+<li><b>配置：</b>现有服务器配置见 <code>~/Library/Application Support/Ferret/config.json</code>；Dock 偏好存于 <code>local.ferret.app</code> 的 UserDefaults。</li>
+<li><b>运行方式：</b>采样每 1 秒一次，在独立串行队列上执行；菜单展开时继续更新。健康检查每 20 秒一次，也使用 common run-loop mode；日志读取在独立后台任务中执行。</li>
+<li><b>验证命令：</b><code>bash app/scripts/test.sh</code>；实测运行中的 SSH：<code>bash app/scripts/test.sh --live</code>。实测只读取现有进程，不改变隧道生命周期。本次配色任务未重跑 live；受限环境禁止 ps 时，现有 unloaded job 检查会失败，应在允许只读进程查询的环境运行。</li>
+<li><b>源码约束：</b>新增或修改代码后检查实际字节数，单文件不超过 20,000 字节。构建脚本编译 <code>app/src/*.swift</code>，新增应用源码保持同层。临时拆分脚本 <code>.cache/split-source.py</code> 为一次性操作，拆分后不可重跑；原文件快照保留为 <code>.cache/main-before-split.txt</code>。</li></ul></section>
+<section id="done"><h2>5. 已完成事项与验证结果</h2>
+<table><thead><tr><th>事项</th><th>关键结果</th><th>验证方式与结果</th><th>证据位置</th></tr></thead><tbody>
+<tr><td>2026-11-16 菜单启动 ChatGPT</td><td>「打开 Ferret」上方新增入口，复用主窗口的代理启动功能</td><td class="confirmed">构建、签名、安装与重启通过；CUA 读取新版主窗口成功，实际菜单点击未覆盖</td><td><code>app/src/StatusBarController.swift</code>、<code>app/src/AppMenu.swift</code>、<code>log/menu-chatgpt-validation.md</code></td></tr>
+<tr><td>现状调查</td><td>Swift/AppKit，无 Xcode 工程；安装版本与旧构建一致；调查开始时 main 工作区干净</td><td class="confirmed">已读源码、构建脚本，git status 干净</td><td><code>app/src/main.swift</code>、<code>app/scripts/build.sh</code></td></tr>
+<tr><td>流量来源</td><td>模型与代理共用 ssh；launchd PID 是 bash wrapper；必须取其 ssh 子进程</td><td class="confirmed">由脚本和 sshBlock 双转发定义确认；nettop -h 确认 external 排除 loopback</td><td><code>scripts/tunnel-resident.sh</code>、<code>scripts/resident.sh</code>、<code>app/src/TunnelTraffic.swift</code></td></tr>
+<tr><td>未运行状态</td><td>launchctl 查询不存在的 job 返回 113</td><td class="confirmed">本机实际执行验证</td><td><code>app/src/TunnelTraffic.swift</code></td></tr>
+<tr><td>最终构建与安装</td><td>编译成功，已安装和启动；旧版已备份</td><td class="confirmed">build.sh、install.sh 与安装脚本内 codesign 验证通过</td><td><code>log/build-menu-bar.log</code>、<code>app/.cache/backup/</code></td></tr>
+<tr><td>31 项检查与实测</td><td>计数、方向、重连、异常、60 秒窗口与平滑曲线无越界；当前 1 条真实隧道连续采样成功</td><td class="confirmed">test.sh --live 通过</td><td><code>app/tests/TunnelTrafficTests.swift</code>、<code>log/menu-bar-validation.md</code></td></tr>
+<tr><td>异步状态修复</td><td>健康状态按完整配置键隔离；缺失 nettop 行不会误显示连接中；窗口恢复期间避免 activation policy 抖动</td><td class="confirmed">复核后落实到源码；GUI Dock 组合仍未完整验证</td><td><code>app/src/AppMenu.swift</code>、<code>app/src/AppHealth.swift</code>、<code>app/src/TunnelTraffic.swift</code></td></tr>
+<tr><td>2026-11-15 菜单可读性</td><td>浅色三色加深，深色三色提亮；状态 medium、速率 semibold；已安装重启</td><td class="confirmed">原生信息区前后预览目视核对、31 项检查、构建/安装签名与二进制哈希一致</td><td><code>log/menu-readability-validation.md</code>、<code>log/build-menu-readability.log</code>、<code>log/install-menu-readability.log</code>、<code>app/build/menu-readability/</code></td></tr>
+<tr><td>20 KB 源码拆分</td><td>原主文件拆成配置、外观、窗口、菜单与操作等功能模块；最大源码 14,926 字节</td><td class="confirmed">全部应用源码字节检查、拆分前后语句对比、拆分后构建通过</td><td><code>app/src/WindowUI.swift</code>、<code>.cache/main-before-split.txt</code>、<code>log/menu-readability-validation.md</code></td></tr>
+</tbody></table></section>
+<section id="pending"><h2>6. 未完成 / 进行中事项</h2>
+<table><thead><tr><th>事项</th><th>状态</th><th>已尝试（含失败路径）</th><th>建议做法</th></tr></thead><tbody>
+<tr><td>完整 GUI 验收</td><td class="st-todo">未覆盖</td><td>CUA 可读取最终主窗口；应用菜单 AXPress 和 ⇧⌘T 未能获得状态菜单图像；Dock 返回无可读 accessibility tree。2026-11-16 再次确认主窗口可读，但仍未展开系统状态菜单，新增 ChatGPT 入口实际点击未覆盖。不要把这些尝试当成 GUI 验收通过。</td><td>实际点菜单栏图标，核对 ChatGPT 入口、信息区、曲线及 Dock 开关，记录结果。</td></tr>
+<tr><td>日志打开阻塞</td><td class="st-wip">底层原因未判定，主线程阻塞已修复</td><td>原 shell 读取在主线程超时；改为同步 FileHandle 后，主线程卡在 __open，见 <code>log/startup-sample.txt:49</code>。文件 stat 为 regular file。最终整个读取移到后台并限制单一在途任务；应用可启动，但日志仍显示正在读取。</td><td>从 <code>app/src/AppLog.swift:31</code> 排查文件打开为何阻塞；保留后台隔离，勿恢复主线程文件读取。</td></tr>
+</tbody></table></section>
+<section id="decisions"><h2>7. 关键决策与原因</h2>
+<table><thead><tr><th>决策</th><th>被放弃的备选</th><th>原因</th></tr></thead><tbody>
+<tr><td>统计口径在 README 解释，菜单删除两行说明</td><td>常驻显示统计口径和刷新说明</td><td>用户明确要求删掉两行；两个 RemoteForward 共用 SSH，仍按模型与代理的线路流量合计采样</td></tr>
+<tr><td>普通信息视图 + 原生可点击操作项</td><td>disabled 的 NSMenuItem 信息行</td><td>用户要求信息保持正常对比度，通过字号、字重、分隔线区分操作区</td></tr>
+<tr><td>菜单三色使用 Theme.adaptive，状态 medium、速率 semibold</td><td>直接使用 systemGreen、systemOrange、systemBlue</td><td>用户反馈彩色文字可读性低，绿色亦然；文字和曲线保持相同色义。配色见 <code>app/src/Theme.swift</code>，偏好见 <code>DESIGN.md</code>。</td></tr>
+<tr><td>主文件按功能提取，同模块扩展衔接</td><td>保留原 113 KB 主文件或压缩代码</td><td>用户新要求单文件最多 20,000 字节。入口保留 main.swift，四个标签页视图提取为工厂方法，保留原布局与操作。</td></tr>
+<tr><td>每秒采样，受限单调三次插值</td><td>每两秒采样与折线</td><td>用户要求；插值穿过真实样本且不产生额外峰值、负流量，断线留空</td></tr>
+<tr><td>nettop 只读 external 接口</td><td>汇总全部接口</td><td>排除本机到 magpie/Clash 的回环连接，避免重复计数</td></tr>
+<tr><td>累计量从开始观测计，重连仅重置速率基线</td><td>把进程的历史字节数直接当会话累计</td><td>旧 SSH 可能早于应用启动；切换服务器、PID 变化不应产生速率尖峰</td></tr>
+<tr><td>窗口不可见时切为 accessory，打开窗口先切 regular</td><td>固定 LSUIElement</td><td>需要 Dock 跟随窗口显示与隐藏，且用户可关闭该开关</td></tr>
+</tbody></table></section>
+<section id="risks"><h2>8. 问题、阻塞与红线（不要做）</h2>
+<ul>
+<li>不要为测试自动停止或修复真实 SSH 隧道；它们可能正在承载用户模型请求。</li>
+<li>不要在 HANDOFF、测试日志或提交中写入服务器地址、密钥或 token。</li>
+<li>现有 health-check.sh 仍硬编码默认远端端口；自定义端口的健康状态是既有问题，流量按进程采样不受影响。</li>
+<li>退出应用只清理自己的定时器；launchd SSH 保留。安装前现有安装脚本会备份旧版。</li>
+</ul></section>
+<section id="next"><h2>9. 下一步行动清单（从这继续）</h2>
+<ol>
+<li><b>动作：</b>完成原生菜单外观与 Dock 组合验收。<b>起点：</b><code>app/src/StatusBarController.swift:84</code>、运行中的 <code>/Applications/Ferret.app</code>。使用 computer-use 或由用户实际点击菜单栏图标。<b>预期产出：</b>更新 <code>log/menu-bar-validation.md</code>。<b>完成判定：</b>正常对比度、两行说明已删、平滑双曲线每秒变化、横轴无负号，以及打开/关窗/最小化/隐藏/Dock 开关组合均符合需求。</li>
+<li><b>动作：</b>定位日志文件打开阻塞。<b>起点：</b><code>app/src/AppLog.swift:31</code> 和 <code>log/startup-sample.txt:49</code>。<b>预期产出：</b>有证据的原因和最小修复。<b>完成判定：</b>日志能读出且菜单、窗口保持响应；不自动停止真实 SSH 隧道。若有源码变更，再运行构建和相关检查。</li>
+</ol></section>
+<section id="legend"><h2>10. 信息可信度标注约定</h2>
+<ul><li><span class="confirmed">确认结论</span>：已读源码或实际验证。</li><li><span class="assumed">待验证假设</span>：合理推测但未证实。</li><li><span class="unknown">未确认 / 未记录</span>：没有验证证据。</li></ul>
+<p class="note">敏感配置只记录存储位置。文档随节点、阻塞、决策与会话收尾更新。</p>
+</section>
+</main></body></html>

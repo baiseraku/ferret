@@ -13,9 +13,19 @@ extension AppDelegate {
         var localIP = ""
         var tcpOpen = false
         var sshBanner = false
+        var sshReachable: Bool?
     }
 
     func runHealthCheck(_ s: SavedServer, completion: @escaping (HealthResult) -> Void) {
+        if !s.isPortForwardingEnabled {
+            let cmd = "exec /usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=8 -o ClearAllForwardings=yes "
+                + "-o ControlMaster=no -o ControlPath=none -- \(quoteShell(s.probeHost)) true"
+            DispatchQueue.global().async {
+                let reachable = shell(cmd, timeout: 12).0 == 0
+                DispatchQueue.main.async { completion(HealthResult(sshReachable: reachable)) }
+            }
+            return
+        }
         let cmd = "cd \(ROOT) && ./scripts/health-check.sh '\(s.probeHost)'"
         DispatchQueue.global().async {
             let (rc, out) = shell(cmd, timeout: 45)
@@ -78,7 +88,7 @@ extension AppDelegate {
         if !portsOK { text = "端口异常 · \(h.ports)/2" }
         if !h.loc.isEmpty { text += " · \(h.loc)" }
 
-        var detail = "出口 \(h.exitIP.isEmpty ? "未知" : h.exitIP)"
+        let detail = "出口 \(h.exitIP.isEmpty ? "未知" : h.exitIP)"
         if banned {
             return (false, "出口可能被封 · \(h.openai)", detail + "（OpenAI 返回 \(h.openai)，限流/封禁）")
         }
@@ -97,12 +107,15 @@ extension AppDelegate {
     func updateStatusPill(ok: Bool?, text: String) {
         statusLabel.stringValue = text
         func paint(_ pill: NSColor, _ dot: NSColor) {
-            if let p = statusPill as? AdaptiveView { p.fillColor = pill; p.applyColors() }
-            if let d = statusDot as? AdaptiveView { d.fillColor = dot; d.applyColors() }
+            statusPill.fillColor = pill
+            statusPill.applyColors()
+            statusDot.fillColor = dot
+            statusDot.applyColors()
         }
         if let ok = ok {
             paint(ok ? Theme.accentSoft : Theme.hover, ok ? Theme.accent : Theme.bad)
-            statusLabel.textColor = ok ? Theme.accent : NSColor.secondaryLabelColor
+            let green = current?.isPortForwardingEnabled == false ? Theme.menuGreen : Theme.accent
+            statusLabel.textColor = ok ? green : .secondaryLabelColor
             lastOK = ok
         } else {
             paint(Theme.hover, NSColor.tertiaryLabelColor)
@@ -111,22 +124,36 @@ extension AppDelegate {
     }
 
     func refreshStatus(completion: (() -> Void)? = nil) {
-        guard let s = current else { updateStatusBar(); completion?(); return }
+        guard let s = current else {
+            updateStatusPill(ok: nil, text: "未配置服务器")
+            updateStatusBar()
+            completion?()
+            return
+        }
         let request = UUID()
         healthRequests[s.healthKey] = request
-        updateStatusPill(ok: nil, text: "检查中…")
+        statusPill.toolTip = nil
+        updateStatusPill(ok: nil, text: s.isPortForwardingEnabled ? "检查中…" : TunnelStatus.checkingSSH)
         updateStatusBar()
         runHealthCheck(s) { h in
             defer { completion?() }
-            guard self.healthRequests[s.healthKey] == request,
-                  self.config.servers.contains(where: { $0.healthKey == s.healthKey }) else { return }
-            let r = self.statusText(for: h)
+            guard self.healthRequests[s.healthKey] == request else { return }
+            self.healthRequests.removeValue(forKey: s.healthKey)
+            guard self.config.servers.contains(where: { $0.healthKey == s.healthKey }) else { return }
+            let r: (ok: Bool?, text: String, detail: String)
+            if let reachable = h.sshReachable {
+                let ssh = TunnelStatus.disabledPortForwardingStatus(sshReachable: reachable, probeHost: s.probeHost)
+                r = (ssh.ok, ssh.text, ssh.detail)
+            } else {
+                r = self.statusText(for: h)
+            }
             self.tunnelHealth[s.healthKey] = TunnelHealth(ok: r.ok, text: r.text)
             self.updateStatusBar()
             // 切换服务器后，较早的异步检查不能覆盖当前服务器的状态。
             guard self.current?.healthKey == s.healthKey else { return }
             self.updateStatusPill(ok: r.ok, text: r.text)
             self.lastStatusDetail = r.detail
+            self.statusPill.toolTip = r.detail
             self.lastOK = (r.ok == true)
             self.reloadServerUI()
         }

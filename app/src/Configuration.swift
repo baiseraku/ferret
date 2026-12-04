@@ -13,7 +13,13 @@ struct SavedServer: Codable {
     var userName: String = ""
     var identityFile: String = "~/.ssh/id_ed25519"
     var lastUsed: Double = 0
-    var healthKey: String { [sshHost, probeHost, String(remoteModelPort), String(remoteProxyPort)].joined(separator: "\u{1F}") }
+    var portForwardingEnabled: Bool? = nil
+
+    var isPortForwardingEnabled: Bool { portForwardingEnabled ?? true }
+    var healthKey: String {
+        [sshHost, probeHost, String(remoteModelPort), String(remoteProxyPort), isPortForwardingEnabled ? "1" : "0"]
+            .joined(separator: "\u{1F}")
+    }
 }
 
 struct SyncPaths: Codable {
@@ -26,11 +32,52 @@ struct SyncPaths: Codable {
     var mirror: Bool = true
 }
 
+struct RemoteWorkspace: Codable, Equatable {
+    var id: String
+    var name: String
+    var serverName: String
+    var probeHost: String
+    var remotePath: String
+    var localPath: String
+    var sandbox: String = "workspace-write"
+    var createdAt: String = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, serverName, probeHost, remotePath, localPath, sandbox, createdAt
+    }
+}
+
+extension RemoteWorkspace {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        serverName = try values.decode(String.self, forKey: .serverName)
+        probeHost = try values.decode(String.self, forKey: .probeHost)
+        remotePath = try values.decode(String.self, forKey: .remotePath)
+        localPath = try values.decode(String.self, forKey: .localPath)
+        sandbox = try values.decodeIfPresent(String.self, forKey: .sandbox) ?? "workspace-write"
+        createdAt = try values.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+    }
+}
+
 struct AppConfig: Codable {
     var servers: [SavedServer] = []
     var selected: Int = 0
     var compression: [String: Bool]? = nil   // 每个连接是否开启 SSH 压缩（key = sshHost）
     var syncPaths: SyncPaths? = nil           // skills / 模型 / AGENTS.md 的同步来源与目标
+    var mirrorRoot: String? = nil
+    var workspaces: [RemoteWorkspace]? = nil
+    var magpieScope: String? = nil
+
+    var workspaceMirrorRoot: String {
+        let path = mirrorRoot ?? (NSHomeDirectory() + "/FerretWorkspaces")
+        return (path as NSString).expandingTildeInPath
+    }
+
+    var workspaceMagpieScope: String { magpieScope == "project" ? "project" : "global" }
+
+    var portForwardingHosts: [String] { servers.filter(\.isPortForwardingEnabled).map(\.sshHost) }
 }
 
 struct LegacyConfig: Codable {
@@ -95,8 +142,13 @@ func loadConfig() -> AppConfig {
 }
 
 func saveConfig(_ c: AppConfig) {
-    try? FileManager.default.createDirectory(atPath: SUPPORT, withIntermediateDirectories: true)
-    if let d = try? JSONEncoder().encode(c) { try? d.write(to: URL(fileURLWithPath: CONFIG_FILE)) }
+    try? writeConfig(c)
+}
+
+func writeConfig(_ c: AppConfig) throws {
+    try FileManager.default.createDirectory(atPath: SUPPORT, withIntermediateDirectories: true)
+    let data = try JSONEncoder().encode(c)
+    try data.write(to: URL(fileURLWithPath: CONFIG_FILE), options: .atomic)
 }
 
 func blockMarkers(_ host: String) -> (String, String) {

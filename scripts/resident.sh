@@ -100,8 +100,10 @@ case "$MODE" in
   stop) stop ;;
   status) status ;;
   uninstall)
-    /bin/launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null
-    rm -f "$PLIST"
+    if is_loaded; then
+      /bin/launchctl bootout "gui/$UID_NUM/$LABEL" || exit 1
+    fi
+    rm -f "$PLIST" || exit 1
     echo "已卸载常驻隧道（${HOST}）"
     ;;
   *) sed -n '2,5p' "$0"; exit 2 ;;

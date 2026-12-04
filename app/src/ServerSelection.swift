@@ -4,10 +4,12 @@ extension AppDelegate {
     @objc func onSegmentChanged() {
         if segmented.selectedSegment != 3 { autoSaveSyncPaths() }
         let idx = max(0, min(segmented.selectedSegment, tabBoxes.count - 1))
-        for (i, b) in tabBoxes.enumerated() { b.isHidden = (i != idx) }
+        showTab(at: idx)
         if idx == 3, (contextField?.stringValue.isEmpty ?? false), !busy {
             onReadRemoteContext()
         }
+        if idx == 4 { refreshWorkspaceTab() }
+        if idx == 5 { refreshSessionTab() }
     }
 
     func reloadServerUI() {
@@ -49,8 +51,22 @@ extension AppDelegate {
 
         compressionCheck?.state = (s.map { compressionEnabled($0.sshHost) } ?? false) ? .on : .off
         setupView.string = s.map { serverSetupText($0) } ?? "（先添加一台服务器）"
-        updateStatusBar()
+        syncPortForwardingControls()
         refreshLog()
+        if segmented.selectedSegment == 4 { refreshWorkspaceTab() }
+    }
+
+    func syncPortForwardingControls() {
+        let enabled = current?.isPortForwardingEnabled == true
+        let canEdit = current != nil && !busy
+        portForwardingSwitch.state = enabled ? .on : .off
+        portForwardingSwitch.isEnabled = canEdit
+        for button in tunnelActionButtons {
+            button.isEnabled = enabled && canEdit
+            button.alphaValue = button.isEnabled ? 1 : 0.5
+        }
+        syncPortMappingFields(enabled: enabled, canSave: canEdit)
+        updateStatusBar()
     }
 
     func selectServer(_ index: Int) {

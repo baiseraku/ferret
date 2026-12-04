@@ -22,7 +22,9 @@ extension AppDelegate {
             row.addArrangedSubview(l)
             row.addArrangedSubview(f)
             l.centerYAnchor.constraint(equalTo: f.centerYAnchor).isActive = true
-            if rowIndex % 2 == 0 { colA.addArrangedSubview(row) } else { colB.addArrangedSubview(row) }
+            let column = rowIndex.isMultiple(of: 2) ? colA : colB
+            column.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
             rowIndex += 1
         }
         for (label, key) in [("显示名", "name"), ("SSH 隧道 Host", "sshHost"), ("探测 Host", "probeHost"),
@@ -61,6 +63,8 @@ extension AppDelegate {
             rl.centerYAnchor.constraint(equalTo: rf.centerYAnchor).isActive = true
             arrow.centerYAnchor.constraint(equalTo: lf.centerYAnchor).isActive = true
             mapStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: mapStack.widthAnchor).isActive = true
+            lf.widthAnchor.constraint(equalTo: rf.widthAnchor).isActive = true
         }
         mapRow("远端模型端口", "remoteModelPort", "本机 magpie 端口", "localMagpiePort")
         mapRow("远端代理端口", "remoteProxyPort", "本机 Clash 端口", "localClashPort")
@@ -69,8 +73,10 @@ extension AppDelegate {
                                  target: self, action: #selector(onToggleCompression))
         compCheck.font = .systemFont(ofSize: 11)
         compressionCheck = compCheck
+        let save = pill("保存并重启", #selector(onSaveConfig), primary: true, height: 26)
+        saveTunnelConfigButton = save
         let cfgOps = NSStackView(views: [
-            pill("保存并重启", #selector(onSaveConfig), primary: true, height: 26),
+            save,
             pill("只写 ssh config", #selector(onWriteSSHOnly), height: 26),
             compCheck,
         ])
@@ -95,7 +101,9 @@ extension AppDelegate {
             mapAll.translatesAutoresizingMaskIntoConstraints = false
             configCard.addSubview(mapAll)
             mapAll.leadingAnchor.constraint(equalTo: configCard.leadingAnchor, constant: 14).isActive = true
+            mapAll.trailingAnchor.constraint(equalTo: configCard.trailingAnchor, constant: -14).isActive = true
             mapAll.topAnchor.constraint(equalTo: cols.bottomAnchor, constant: 12).isActive = true
+            mapStack.widthAnchor.constraint(equalTo: mapAll.widthAnchor).isActive = true
 
             cfgOps.translatesAutoresizingMaskIntoConstraints = false
             configCard.addSubview(cfgOps)
@@ -117,5 +125,21 @@ extension AppDelegate {
             logScroll.bottomAnchor.constraint(equalTo: box1.bottomAnchor),
         ])
         return box1
+    }
+
+    func syncPortMappingFields(enabled: Bool, canSave: Bool) {
+        for key in ["remoteModelPort", "localMagpiePort", "remoteProxyPort", "localClashPort"] {
+            fields[key]?.isEnabled = enabled
+            fields[key]?.superview?.alphaValue = enabled ? 1 : 0.5
+        }
+        if let save = saveTunnelConfigButton {
+            let title = enabled ? "保存并重启" : "保存配置"
+            if save.title != title {
+                save.title = title
+                save.applyStyle()
+            }
+            save.isEnabled = canSave
+            save.alphaValue = canSave ? 1 : 0.5
+        }
     }
 }

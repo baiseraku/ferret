@@ -61,7 +61,11 @@ extension AppDelegate {
     func applicationDidUnhide(_ notification: Notification) { updateDockVisibility() }
     func windowDidMiniaturize(_ notification: Notification) { updateDockVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { updateDockVisibility() }
-    func windowDidBecomeKey(_ notification: Notification) { updateDockVisibility() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        updateDockVisibility()
+        refreshAntigravityStatus()
+        refreshChatGPTCLIButton()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
@@ -82,6 +86,8 @@ extension AppDelegate {
         let bar = StatusBarController()
         bar.hideDockWhenWindowHidden = hideDockWhenWindowHidden
         bar.onLaunchChatGPT = { [weak self] in self?.onLaunchChatGPT() }
+        bar.onLaunchAntigravity = { [weak self] in self?.onLaunchAntigravity() }
+        bar.onTogglePortForwarding = { [weak self] in self?.onTogglePortForwarding(nil) }
         bar.onShowWindow = { [weak self] in self?.onShowWindow() }
         bar.onToggleDock = { [weak self] in
             guard let self = self else { return }
@@ -103,14 +109,23 @@ extension AppDelegate {
 
     func updateStatusBar() {
         let s = current
-        statusBar?.update(serverName: s?.name, health: s.flatMap { tunnelHealth[$0.healthKey] },
+        let enabled = s?.isPortForwardingEnabled == true
+        let health = s.flatMap { server in
+            enabled || healthRequests[server.healthKey] == nil ? tunnelHealth[server.healthKey] : nil
+        }
+        statusBar?.update(serverName: s?.name, portForwardingEnabled: enabled, busy: busy, health: health,
                           traffic: s.flatMap { trafficReadings[$0.sshHost] })
     }
 
     func refreshTraffic() {
+        let hosts = config.portForwardingHosts
+        guard !hosts.isEmpty else {
+            trafficReadings.removeAll()
+            updateStatusBar()
+            return
+        }
         guard !trafficInFlight, !isSleeping else { return }
         trafficInFlight = true
-        let hosts = config.servers.map { $0.sshHost }
         let generation = trafficGeneration
         trafficQueue.async { [weak self] in
             guard let self = self else { return }
@@ -118,7 +133,7 @@ extension AppDelegate {
             DispatchQueue.main.async {
                 self.trafficInFlight = false
                 guard !self.isSleeping, self.trafficGeneration == generation else { return }
-                let configured = Set(self.config.servers.map { $0.sshHost })
+                let configured = Set(self.config.portForwardingHosts)
                 self.trafficReadings = readings.filter { configured.contains($0.key) }
                 self.updateStatusBar()
             }

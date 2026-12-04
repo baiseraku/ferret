@@ -14,6 +14,12 @@ if [ ! -f "$ROOT/assets/AppIcon.icns" ]; then
   /usr/bin/iconutil -c icns "$ROOT/build/AppIcon.iconset" -o "$ROOT/assets/AppIcon.icns"
 fi
 cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+/usr/bin/rsync -a --delete --delete-excluded --exclude '__pycache__' --exclude '*.pyc' \
+  "$ROOT/../scripts/remote_mcp/" "$APP/Contents/Resources/remote_mcp/"
+/usr/bin/rsync -a --delete \
+  "$ROOT/../scripts/remote_plugin/" "$APP/Contents/Resources/remote_plugin/"
+/usr/bin/rsync -a --delete --delete-excluded --exclude '__pycache__' --exclude '*.pyc' \
+  "$ROOT/../scripts/session_manager/" "$APP/Contents/Resources/session_manager/"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

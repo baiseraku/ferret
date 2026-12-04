@@ -1,0 +1,6 @@
+{
+  "name": "ferret-remote-guard",
+  "version": "1.0.0",
+  "description": "Keeps local agents aware of Ferret remote mirror bindings and guards against accidental local commands.",
+  "author": { "name": "Ferret" }
+}

@@ -74,7 +74,8 @@ extension AppDelegate {
         dict[s.sshHost] = (sender.state == .on)
         config.compression = dict
         saveConfig(config)
-        actionLabel.stringValue = (sender.state == .on ? "已开启压缩" : "已关闭压缩") + "，点「保存并重启」后生效"
+        let saveTitle = s.isPortForwardingEnabled ? "保存并重启" : "保存配置"
+        actionLabel.stringValue = (sender.state == .on ? "已开启压缩" : "已关闭压缩") + "，点「\(saveTitle)」"
     }
 
     @objc func onSyncToServer() {
@@ -119,14 +120,28 @@ extension AppDelegate {
     }
 
     @objc func onSaveConfig() {
-        guard let s = currentFromFields() else { return }
-        let old = current
-        let err = writeSSHBlock(s, compression: compressionEnabled(s.sshHost))
-        if !err.isEmpty { actionLabel.stringValue = err; return }
-        if let i = config.servers.firstIndex(where: { $0.sshHost == old?.sshHost ?? s.sshHost }) { config.servers[i] = s } else { config.servers.append(s) }
-        saveConfig(config); reloadServerUI()
-        touch(s, "保存配置")
-        run("保存并重启", "cd \(ROOT) && ./scripts/resident.sh stop \(s.sshHost); ./scripts/resident.sh start \(s.sshHost)") { self.refreshStatus() }
+        guard !busy, let index = currentServerIndex, var s = currentFromFields() else { return }
+        if s.isPortForwardingEnabled || (!s.hostName.isEmpty && !s.userName.isEmpty) {
+            let err = writeSSHBlock(s, compression: compressionEnabled(s.sshHost))
+            if !err.isEmpty { actionLabel.stringValue = err; return }
+        }
+        s.lastUsed = Date().timeIntervalSince1970
+        var updated = config
+        updated.servers[index] = s
+        do { try writeConfig(updated) }
+        catch {
+            actionLabel.stringValue = "无法保存服务器配置：\(error.localizedDescription)"
+            return
+        }
+        config = updated
+        appendHistory("保存配置", s)
+        reloadServerUI()
+        if !s.isPortForwardingEnabled {
+            actionLabel.stringValue = "已保存配置（端口映射已关闭，未启动隧道）"
+            refreshStatus()
+            return
+        }
+        run("保存并重启", residentCommand("stop", s) + "; " + residentCommand("start", s)) { self.refreshStatus() }
     }
 
     @objc func onCopySetup() {

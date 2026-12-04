@@ -95,4 +95,6 @@ cd app
 
 自用脚本，按需修改。
 
+开发进度和验证记录见 [Ferret 交接记录](HANDOFF.md)。
+
 仓库：https://github.com/baiseraku/ferret

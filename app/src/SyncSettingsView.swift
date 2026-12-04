@@ -14,10 +14,8 @@ extension AppDelegate {
             syncStack.topAnchor.constraint(equalTo: box4.topAnchor),
             syncStack.leadingAnchor.constraint(equalTo: box4.leadingAnchor),
             syncStack.trailingAnchor.constraint(equalTo: box4.trailingAnchor),
+            syncStack.bottomAnchor.constraint(lessThanOrEqualTo: box4.bottomAnchor),
         ])
-        let syncBottom = syncStack.bottomAnchor.constraint(lessThanOrEqualTo: box4.bottomAnchor)
-        syncBottom.priority = .defaultHigh
-        syncBottom.isActive = true
 
         func syncField(_ key: String, _ placeholder: String) -> NSView {
             let f = NSTextField(string: "")
@@ -134,7 +132,10 @@ extension AppDelegate {
         let ctxHint = NSTextField(labelWithString: "服务器 ~/.codex/config.toml 的 model_auto_compact_token_limit；留空表示不设置")
         ctxHint.font = .systemFont(ofSize: 11)
         ctxHint.textColor = .secondaryLabelColor
+        ctxHint.lineBreakMode = .byTruncatingTail
+        ctxHint.toolTip = ctxHint.stringValue
         ctxStack.addArrangedSubview(ctxHint)
+        ctxHint.widthAnchor.constraint(lessThanOrEqualTo: ctxStack.widthAnchor).isActive = true
         let ctxRow = NSStackView(); ctxRow.orientation = .horizontal; ctxRow.spacing = 8
         let ctxLabel = NSTextField(labelWithString: "自动压缩阈值")
         ctxLabel.font = .systemFont(ofSize: 11)
@@ -204,8 +205,8 @@ extension AppDelegate {
             cwf?.textColor = .labelColor
             cwf?.needsDisplay = true
         }
-        let asyncCheck = NSButton(checkboxWithTitle: "启用异步压缩 [features.async_compaction]",
-                                  target: nil, action: nil)
+        let asyncCheck = NSButton(checkboxWithTitle: "启用异步压缩", target: nil, action: nil)
+        asyncCheck.toolTip = "features.async_compaction.enabled"
         asyncCheck.state = .off
         asyncCheck.font = .systemFont(ofSize: 11)
         asyncCompactionCheck = asyncCheck
