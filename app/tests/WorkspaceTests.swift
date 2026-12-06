@@ -15,6 +15,10 @@ struct WorkspaceTests {
 
     static func main() throws {
         let arguments = CommandLine.arguments
+        if arguments.count == 3 && arguments[1] == "--capture-menubar-frames" {
+            try captureMenubarFrames(to: URL(fileURLWithPath: arguments[2]))
+            return
+        }
         if arguments.count == 3,
            ["--capture-liquid-glass", "--preview-liquid-glass"].contains(arguments[1]) {
             do {
@@ -39,6 +43,9 @@ struct WorkspaceTests {
         try runQuotaPaceTests()
         try runQuotaScrollTests()
         try runLiquidGlassTests()
+        try runPreviewTests()
+        try runPreviewAnnotationTests()
+        try runStatusBarIconTests()
         runMiniMaxQuotaTests()
         print("PASS: \(checks) workspace checks")
     }
@@ -107,10 +114,12 @@ struct WorkspaceTests {
         workspaces.mirrorRoot = "~/Mirrors"
         workspaces.agentScope = .global
         workspaces.agentIntegrations["next-agent"] = AgentIntegration(enabled: true, scope: .project)
+        workspaces.agentFeatures["preview"] = ["codex": AgentIntegration(enabled: true, scope: .global)]
         let encoded = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(workspaces))
         expect(encoded.workspaceMirrorRoot == NSHomeDirectory() + "/Mirrors", "explicit mirror root expands tilde")
         expect(encoded.agentScope == .global && encoded.agentIntegrations == workspaces.agentIntegrations,
                "scope and arbitrary Agent IDs round trip")
+        expect(encoded.agentFeatures == workspaces.agentFeatures, "feature preferences round trip")
         let legacyScope = try decode(AppConfig.self, #"{"servers":[],"magpieScope":"global"}"#)
         expect(legacyScope.agentScope == .global && legacyScope.agentIntegrations.isEmpty,
                "legacy scope preserves preference without enabling any Agent")
@@ -129,6 +138,8 @@ struct WorkspaceTests {
                "preserve the App's settings edit")
         expect(merged.agentScope == .global && merged.agentIntegrations == workspaces.agentIntegrations,
                "ordinary App saves retain the current CLI-owned Agent preferences")
+
+        expect(merged.agentFeatures == workspaces.agentFeatures, "App saves retain CLI-owned MCP preferences")
 
         let oldMirror = try decode(RemoteWorkspace.self, """
         {"id":"lab-1","name":"remote-lab","serverName":"Lab","probeHost":"lab",

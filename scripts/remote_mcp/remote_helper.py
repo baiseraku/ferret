@@ -183,11 +183,36 @@ def walk_files(path, *, skip_dirs=(), skip_ferret=False):
                 yield child
 
 
-def stat_many(paths, base, expand=False, max_files=200):
+def require_unaliased(path, root=None):
+    target = Path(path)
+    if root is not None:
+        raw_root = Path(root)
+        try:
+            rel = target.relative_to(raw_root)
+        except ValueError:
+            rel = None
+        if rel is not None:
+            resolved_root = raw_root.resolve()
+            expected = resolved_root / rel
+            current = resolved_root
+            for part in rel.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("Preview paths cannot traverse remote symlinks")
+            if target.resolve() != expected:
+                raise ValueError("Preview paths cannot traverse remote symlinks")
+            return
+    if target.resolve() != target:
+        raise ValueError("Preview paths cannot traverse remote symlinks")
+
+
+def stat_many(paths, base, expand=False, max_files=200, regular_only=False):
     base = Path(base)
     result = {}
     for item in paths:
         path = guarded(base / item, str(base))
+        if regular_only:
+            require_unaliased(path, base)
         info = stat_path(path)
         if expand and info is None:
             raise ValueError(f"Remote path does not exist: {item}")
@@ -413,6 +438,8 @@ def handle(action, args, stdin):
         return stat_many(**args)
     root = args.pop("root", None)
     path = guarded(args.pop("path"), root)
+    if action == "fetch_blob" and args.pop("regular_only", False):
+        require_unaliased(path, root)
     if action == "stat":
         return stat_path(path)
     if action == "write_file":

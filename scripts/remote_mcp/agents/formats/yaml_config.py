@@ -8,7 +8,7 @@ from ..config_io import AgentError
 
 ITEM = re.compile(r"(?m)^-[ \t]+")
 ID = re.compile(r"""(?m)^(?:-[ \t]+|[ \t]+)id\s*:\s*(['"]?)([a-zA-Z0-9._-]+)\1[ \t]*(?:#.*)?\r?$""")
-SERVER = re.compile(r"""(?m)^\s+serverName\s*:\s*(['"]?)ferret-remote\1[ \t]*(?:#.*)?\r?$""")
+SERVER = re.compile(r"""(?m)^\s+serverName\s*:\s*(['"]?)([a-zA-Z0-9._-]+)\1[ \t]*(?:#.*)?\r?$""")
 YAML_NAME = "'@deepseek-ai/dsh-mcp-client'"
 
 
@@ -41,19 +41,19 @@ def _blocks(data):
     return text, result
 
 
-def _yaml_item(data):
+def _yaml_item(data, name):
     text, blocks = _blocks(data)
     matches = []
     for start, end, item in blocks:
         ids = [m[2] for m in ID.finditer(item)]
-        if "ferret-remote" in ids or SERVER.search(item):
+        if name in ids or any(match[2] == name for match in SERVER.finditer(item)):
             matches.append((start, end, item))
     if len(matches) > 1:
         raise AgentError("CONFLICT", "DSH 补丁重复声明 Ferret MCP。")
     return text, matches[0] if matches else None
 
 
-def _owned(item, owns):
+def _owned(item, owns, name):
     pattern = re.compile(r"^[ \t]*(?:-[ \t]+)?([A-Za-z]+):[ \t]*(.*)$")
     values = {}
     for line in item.splitlines():
@@ -69,8 +69,8 @@ def _owned(item, owns):
         args = json.loads(values["args"])
     except ValueError:
         return False
-    return (not values["insert"] and values["id"] == "ferret-remote" and values["name"] == YAML_NAME
-            and not values["config"] and values["serverName"] == "ferret-remote"
+    return (not values["insert"] and values["id"] == name and values["name"] == YAML_NAME
+            and not values["config"] and values["serverName"] == name
             and values["transport"] == "stdio"
             and owns({"command": values["command"], "args": args}))
 
@@ -80,29 +80,30 @@ class YamlMCP:
     path: object
     value: dict
     owns: object
+    name: str = "ferret-remote"
 
     def _encoded(self, newline):
         return newline.join([
-            "- insert:", "    - id: ferret-remote", f"      name: {YAML_NAME}", "      config:",
-            "        serverName: ferret-remote", "        transport: stdio",
+            "- insert:", f"    - id: {self.name}", f"      name: {YAML_NAME}", "      config:",
+            f"        serverName: {self.name}", "        transport: stdio",
             f"        command: {self.value['command']}",
             "        args: " + json.dumps(self.value["args"], ensure_ascii=False), "",
         ])
 
     def active(self, transaction):
-        text, current = _yaml_item(transaction.read(self.path))
+        text, current = _yaml_item(transaction.read(self.path), self.name)
         newline = "\r\n" if "\r\n" in text else "\n"
         return bool(current and current[2] == self._encoded(newline))
 
     def revise(self, transaction, enabled):
-        text, current = _yaml_item(transaction.read(self.path))
+        text, current = _yaml_item(transaction.read(self.path), self.name)
         newline = "\r\n" if "\r\n" in text else "\n"
         desired = self._encoded(newline) if enabled else ""
         if current is not None:
             start, end, value = current
             if value == desired:
                 return
-            if not _owned(value, self.owns):
+            if not _owned(value, self.owns, self.name):
                 raise AgentError("CONFLICT", "DSH 补丁已有同名服务器，无法确认归属 Ferret。")
             comments = "".join(line for line in value.splitlines(keepends=True)
                                if line.lstrip().startswith("#"))

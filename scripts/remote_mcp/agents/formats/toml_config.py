@@ -22,7 +22,6 @@ ARGS = re.compile(rf"\s*\[\s*(?:{STRING}\s*,\s*)*(?:{STRING}\s*)?\]\s*\Z")
 LEXEME = re.compile(
     r"""'{3}|"{3}|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*"|#[^\r\n]*|[\[\]{}'"]"""
 )
-TABLE = ("mcp_servers", "ferret-remote")
 
 
 def _invalid():
@@ -140,7 +139,8 @@ def _strip_comments(raw):
     return "".join(pieces)
 
 
-def _mcp_statements(text):
+def _mcp_statements(text, name="ferret-remote"):
+    table = ("mcp_servers", name)
     section = ()
     header = None
     entries = []
@@ -155,25 +155,25 @@ def _mcp_statements(text):
                 raise _invalid()
             trim = 2 if array else 1
             section = _keys(clean[trim:-trim].strip())
-            if section == TABLE:
+            if section == table:
                 if header is not None or array:
                     raise _conflict()
                 header = (start, end, raw)
-            elif section[:2] == TABLE:
+            elif section[:2] == table:
                 raise _conflict()
             continue
         # Only assignments whose key can refer to this server need parsing.
         match = FIELD.fullmatch(clean)
         if match is None:
-            if section == TABLE:
+            if section == table:
                 raise _invalid()
             continue
         keys = section + _keys(match["key"])
-        if keys[:2] == TABLE:
-            if section != TABLE or len(keys) != 3:
+        if keys[:2] == table:
+            if section != table or len(keys) != 3:
                 raise _conflict()
             entries.append((keys[2], match["value"].strip(), start, end, raw))
-        elif keys == TABLE[:1]:
+        elif keys == table[:1]:
             # An inline mcp_servers object cannot safely receive a sibling table.
             raise _conflict()
     return header, entries
@@ -209,15 +209,16 @@ class TomlMCP:
     path: object
     value: dict
     owns: object
+    name: str = "ferret-remote"
 
     def active(self, transaction):
         text = _newline_document(transaction.read(self.path))
-        header, entries = _mcp_statements(text)
+        header, entries = _mcp_statements(text, self.name)
         return header is not None and _values(entries) == self.value
 
     def revise(self, transaction, enabled):
         text = _newline_document(transaction.read(self.path))
-        header, entries = _mcp_statements(text)
+        header, entries = _mcp_statements(text, self.name)
         value = _values(entries)
         if header is not None and not self.owns(value):
             raise _conflict()
@@ -234,7 +235,7 @@ class TomlMCP:
                 text += newline
             if text and not text.endswith(newline * 2):
                 text += newline
-            text += f"[mcp_servers.ferret-remote]{newline}"
+            text += f"[mcp_servers.{self.name}]{newline}"
             for key, content in self.value.items():
                 text += f"{key} = {json.dumps(content, ensure_ascii=False)}{newline}"
         data = text.encode()

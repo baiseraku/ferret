@@ -14,7 +14,7 @@ rm -rf "${STAGE}"
 mkdir -p "${STAGE}/Contents/MacOS" "${STAGE}/Contents/Resources"
 /usr/bin/swiftc -O -target "${TARGET}" -warnings-as-errors -module-cache-path "${MODULE_CACHE}" \
   "${ROOT}"/src/*.swift -o "${STAGE}/Contents/MacOS/Ferret" \
-  -framework Cocoa -framework Network
+  -framework Cocoa -framework Network -framework PDFKit -framework WebKit -framework Quartz
 
 # 图标：没有 assets/AppIcon.icns 时先生成
 mkdir -p "${ROOT}/assets"
@@ -28,16 +28,24 @@ cp "${ROOT}/assets/AppIcon.icns" "${STAGE}/Contents/Resources/AppIcon.icns"
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
   "${ROOT}/../scripts/remote_mcp/" "${STAGE}/Contents/Resources/remote_mcp/"
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
+  "${ROOT}/../scripts/preview_mcp/" "${STAGE}/Contents/Resources/preview_mcp/"
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
   "${ROOT}/../scripts/remote_plugin/" "${STAGE}/Contents/Resources/remote_plugin/"
 [ -d "${ROOT}/../scripts/quota" ] || { echo "缺少 scripts/quota，拒绝发布" >&2; exit 1; }
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude 'test_*.py' --exclude 'tests/' \
   "${ROOT}/../scripts/quota/" "${STAGE}/Contents/Resources/quota/"
 [ -f "${STAGE}/Contents/Resources/quota/cli.py" ] || { echo "quota/cli.py 未打包，拒绝发布" >&2; exit 1; }
-mkdir -p "${STAGE}/Contents/Resources/docs"
+mkdir -p "${STAGE}/Contents/Resources/docs" "${STAGE}/Contents/Resources/skills/ferret-preview"
+cp "${REPO}/README.md" "${STAGE}/Contents/Resources/docs/"
+cp "${REPO}/docs/FERRET_GUIDE.md" "${STAGE}/Contents/Resources/docs/"
 cp "${REPO}/docs/AGENT_ADAPTERS.md" "${STAGE}/Contents/Resources/docs/"
+cp "${REPO}/docs/skills/ferret-preview/SKILL.md" "${STAGE}/Contents/Resources/skills/ferret-preview/"
+for doc in docs/README.md docs/FERRET_GUIDE.md docs/AGENT_ADAPTERS.md skills/ferret-preview/SKILL.md; do
+  [ -f "${STAGE}/Contents/Resources/${doc}" ] || { echo "${doc} 未打包" >&2; exit 1; }
+done
 
 AGENTS="${STAGE}/Contents/Resources/remote_mcp/agents"
-for module in __init__ base registry native_components hook_protocol quota_component manager cli config_io antigravity codex dsh minimax zcode legacy_magpie legacy_projections; do
+for module in __init__ base registry native_components hook_protocol quota_component preview_component features manager cli config_io antigravity codex dsh minimax zcode legacy_magpie legacy_projections; do
   [ -f "${AGENTS}/${module}.py" ] || { echo "agents/${module}.py 未打包" >&2; exit 1; }
 done
 for module in __init__ json_config toml_config yaml_config; do
@@ -49,6 +57,8 @@ done
   cd "${STAGE}/Contents/Resources"
   /usr/bin/python3 -E -s -B -c '
 import quota.cli
+import preview_mcp.server
+import remote_mcp.agents.preview_component
 import remote_mcp.agents.legacy_magpie
 import remote_mcp.workspace_cli
 import remote_plugin.hooks.hook_guard

@@ -45,6 +45,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var workspaceAgentError: String?
     var workspaceAgentLoading = false
     var agentManagementController: AgentManagementController?
+    let annotationStore = PreviewAnnotationStore()
+    lazy var previewPanel: PreviewPanelController = {
+        let panel = PreviewPanelController(annotationStore: annotationStore)
+        panel.onItemsChange = { [weak self] count in
+            self?.statusBar?.setPreviewActive(count > 0, count: count)
+        }
+        return panel
+    }()
+    lazy var previewIPC = PreviewIPCServer { [weak self] request in
+        self?.previewPanel.receive(request) ?? PreviewReply.failure("UNAVAILABLE", "预览面板不可用。").encoded
+    }
     var workspaceBusy = false
     var workspaceCreatingHost: String?
     var remoteDirPicker: RemoteDirPickerController?
@@ -75,7 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["hideDockWhenWindowHidden": true])
-        NSApp.setActivationPolicy(.regular)
+        let previewBackground = CommandLine.arguments.contains("--preview-background")
+        NSApp.setActivationPolicy(previewBackground && hideDockWhenWindowHidden ? .accessory : .regular)
         switch ProcessInfo.processInfo.environment["FERRET_APPEARANCE"] {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -88,10 +100,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isRestorable = false
         window.center()
         fitOnScreen()
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
+        if !previewBackground {
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.fitOnScreen() }
         buildStatusBar()
+        do { try previewIPC.start() }
+        catch { NSLog("Ferret preview socket: %@", error.localizedDescription) }
         reloadServerUI()
         refreshSSHPreview()
         refreshSSHStatus()
@@ -104,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         center.addObserver(self, selector: #selector(onSystemSleep), name: NSWorkspace.willSleepNotification, object: nil)
         center.addObserver(self, selector: #selector(onSystemWake), name: NSWorkspace.didWakeNotification, object: nil)
 
-        if let error = configLoadError {
+        if let error = configLoadError, !previewBackground {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 guard let self else { return }
                 self.showAction("配置文件损坏，已暂停保存", detail: error)

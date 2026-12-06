@@ -3,9 +3,10 @@
 Ferret 是一个 macOS 工具，支持以下操作。
 
 1. 管理远端工作区镜像（把远端目录同步到本机，供 Codex、Claude 等 Agent 使用）；
-2. 添加、编辑、删除 SSH 服务器记录；
+2. 添加、编辑、删除 SSH 服务器记录（直接填 `~/.ssh/config` 里的 `Host` 名即可）；
 3. 展示本机网络代理是否通畅；
-4. 在菜单栏面板查看 DeepSeek、Codex、Antigravity 和 MiniMax 的额度状态。
+4. 在菜单栏面板查看 DeepSeek、Codex、Antigravity 和 MiniMax 的额度状态；
+5. 提供悬浮文件预览 MCP（`ferret-preview`）、多对话分组隔离与一键标注导出 PNG 边栏。
 
 界面瘦身之后，主窗口直接打开远端工作区；服务器只是工作区的绑定键，SSH 的 HostName、端口、用户名、密钥和跳板全部交给 OpenSSH 配置。
 
@@ -35,13 +36,13 @@ Ferret 是一个 macOS 工具，支持以下操作。
 - 主窗口可见且非休眠时每 30 秒检查一次；隐藏、最小化或休眠时暂停。
 - 菜单栏保留单色图标、SSH 状态、代理状态、刷新代理、打开 Ferret 和退出。
 
-### 状态栏额度面板
+### 状态栏额度面板与文件预览
 
-- 左键菜单栏 Ferret 图标打开 350 pt 原生 `NSPopover`；右键弹出「刷新代理 / 打开主窗口 / 退出」。
+- 左键菜单栏 Ferret 图标打开 350 pt 原生 `NSPopover`；右键弹出「打开文件预览 / 刷新代理 / 打开主窗口 / 随窗口隐藏 Dock 图标 / 退出」。
+- 存在预览文件时菜单栏雪貂切换为 8 帧轻量动态图标（遵循系统减弱动态效果与休眠暂停）；点击图标时播放一次完整动画。
 - 面板顶部是刷新、打开主窗口、退出；下方两行显示当前服务器 SSH 和本机代理状态。
-- 四张额度卡显示 DeepSeek 官方余额、Codex 额度窗口、Antigravity 模型组额度和 MiniMax 周额度。
-- 打开时先显示内存或磁盘缓存，再后台执行 `python3 -B quota/cli.py read --stream`；刷新按钮强制重查。
-- 状态、进度、重置倒计时和错误短句都在卡片内显示；面板可见时每分钟更新倒计时，关闭即停。
+- 四张额度卡显示 DeepSeek 官方余额、Codex 额度窗口、Antigravity 模型组额度和 MiniMax 周额度，带当前周期时间进度参考线。
+- 悬浮预览面板支持图片、PDF、安全无 JS 沙箱 HTML/Markdown/文本与 Quick Look，多对话自动分组隔离，并内置标注模式（`⌘E`，椭圆/矩形/箭头/画笔/可拖移缩放自动编号/文字），完成后自动导出压缩 PNG（长边 `≤ 1600 px`、`≤ 1.5 MB`）至右侧临时边栏供拖拽或右键复制给 Agent。
 
 ## 组件
 
@@ -49,8 +50,10 @@ Ferret 是一个 macOS 工具，支持以下操作。
 | --- | --- |
 | `app/` | Swift + AppKit 图形界面（`Ferret.app`） |
 | `scripts/remote_mcp/` | 工作区 CLI、Agent 适配器、远端 MCP 服务、镜像绑定与缓存 |
+| `scripts/preview_mcp/` | 文件预览 MCP 服务（`preview_show` / `preview_list` / `preview_close`） |
 | `scripts/quota/` | 额度采集、缓存与 NDJSON 流式输出 |
 | `scripts/remote_plugin/` | 工作区 Hook 入口及客户端协议 |
+| [Ferret 内置参考手册](docs/FERRET_GUIDE.md) | 服务器配置与免密约定、预览 MCP、标注工具与清理规则 |
 | [Agent 适配器开发文档](docs/AGENT_ADAPTERS.md) | 原生配置路径、CLI 契约、迁移规则及接入方法 |
 
 ## 构建、测试与安装

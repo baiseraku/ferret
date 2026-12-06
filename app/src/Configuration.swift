@@ -124,6 +124,7 @@ struct AppConfig: Codable {
     var workspaces: [RemoteWorkspace]? = nil
     var agentScope: AgentScope = .project
     var agentIntegrations: [String: AgentIntegration] = [:]
+    var agentFeatures: [String: [String: AgentIntegration]] = [:]
     var proxyMode: String? = nil
     var proxyURL: String? = nil
 
@@ -152,6 +153,7 @@ extension AppConfig {
         agentScope = preferredScope.flatMap(AgentScope.init(rawValue:))
             ?? oldScope.flatMap(AgentScope.init(rawValue:)) ?? .project
         agentIntegrations = try values.decodeIfPresent([String: AgentIntegration].self, forKey: .agentIntegrations) ?? [:]
+        agentFeatures = try values.decodeIfPresent([String: [String: AgentIntegration]].self, forKey: .agentFeatures) ?? [:]
         proxyMode = try values.decodeIfPresent(String.self, forKey: .proxyMode)
         proxyURL = try values.decodeIfPresent(String.self, forKey: .proxyURL)
     }
@@ -204,7 +206,7 @@ func loadConfigResult(at path: String = CONFIG_FILE) -> ConfigLoadResult {
         let legacyKeys = ["sshHost", "desktopHost"]
         let hasLegacy = legacyKeys.contains { object.keys.contains($0) }
         let modernKeys = ["selected", "compression", "syncPaths", "mirrorRoot", "workspaces",
-                          "agentScope", "agentIntegrations", "magpieScope", "proxyMode", "proxyURL"]
+                          "agentScope", "agentIntegrations", "agentFeatures", "magpieScope", "proxyMode", "proxyURL"]
         let hasModern = modernKeys.contains { object.keys.contains($0) }
 
         // 无 servers、无旧登录键，但含现代字段：保留记录并暂停写入。
@@ -281,6 +283,7 @@ func saveConfigPreservingAgents(_ candidate: AppConfig, to path: String = CONFIG
         }
         merged.agentScope = current.config.agentScope
         merged.agentIntegrations = current.config.agentIntegrations
+        merged.agentFeatures = current.config.agentFeatures
     }
     try writeConfig(merged, to: path)
     return merged

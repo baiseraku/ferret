@@ -5,7 +5,7 @@ private final class AgentListDocument: NSView {
 }
 
 final class AgentManagementView: NSView {
-    var onApply: ((String, Bool, AgentScope?) -> Void)?
+    var onApply: ((String, String, Bool, AgentScope?) -> Void)?
     var onRefresh: (() -> Void)?
     var onSync: (() -> Void)?
     var onLegacyCleanup: (() -> Void)?
@@ -18,7 +18,7 @@ final class AgentManagementView: NSView {
     private lazy var sync = makeTintButton("同步镜像", target: self, action: #selector(syncTapped))
     private lazy var cleanup = makeTintButton("解绑旧 Magpie", target: self, action: #selector(cleanupTapped), fill: .clear)
     private lazy var close = makeTintButton("关闭", target: self, action: #selector(closeTapped), fill: .clear)
-    private var pendingScopes: [String: AgentScope] = [:]
+    private var pendingScopes: [String: [String: AgentScope]] = [:]
 
     init() {
         super.init(frame: .zero)
@@ -76,22 +76,33 @@ final class AgentManagementView: NSView {
         ])
     }
 
-    func render(status: AgentStatusReply?, integrations: [String: AgentIntegration], busy: Bool,
+    func render(status: AgentStatusReply?, integrations: [String: AgentIntegration],
+                features: [String: [String: AgentIntegration]] = [:], busy: Bool,
                 message: String? = nil, allowChanges: Bool = true) {
         let origin = scroll.contentView.bounds.origin
         let agents = status?.agents ?? []
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for agent in agents {
-            let preferred = pendingScopes[agent.id]
+            let managed = agent.managedFeatures
+            let keys = ["remote"] + managed.keys.filter { $0 != "remote" }.sorted()
+            let preferred = pendingScopes[agent.id]?["remote"]
                 ?? agent.preferredScope(integration: integrations[agent.id])
-            let row = AgentManagementRow(agent: agent, preferred: preferred, editable: allowChanges && !busy)
-            row.onSelect = { [weak self] scope in
-                self?.pendingScopes[agent.id] = scope
-                if agent.enabled { self?.onApply?(agent.id, true, scope) }
+            let controls = keys.compactMap { feature -> AgentFeatureControls? in
+                guard let status = managed[feature] else { return nil }
+                let scope = feature == "remote" ? preferred : (
+                    pendingScopes[agent.id]?[feature] ?? status.preferredScope(integration: features[feature]?[agent.id]))
+                let control = AgentFeatureControls(agent: agent, feature: feature, status: status, preferred: scope,
+                                                   editable: allowChanges && !busy)
+                control.onSelect = { [weak self] scope in
+                    self?.pendingScopes[agent.id, default: [:]][feature] = scope
+                    if status.enabled { self?.onApply?(agent.id, feature, true, scope) }
+                }
+                control.onToggle = { [weak self] enabled, scope in
+                    self?.onApply?(agent.id, feature, enabled, scope)
+                }
+                return control
             }
-            row.onToggle = { [weak self] enabled, scope in
-                self?.onApply?(agent.id, enabled, scope)
-            }
+            let row = AgentManagementRow(agent: agent, preferred: preferred, controls: controls)
             append(row)
         }
         if agents.isEmpty {
@@ -112,8 +123,8 @@ final class AgentManagementView: NSView {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    func clearScopeSelection(for id: String) {
-        pendingScopes.removeValue(forKey: id)
+    func clearScopeSelection(for id: String, feature: String) {
+        pendingScopes[id]?.removeValue(forKey: feature)
     }
 
     private func append(_ row: NSView) {
@@ -128,17 +139,7 @@ final class AgentManagementView: NSView {
 }
 
 private final class AgentManagementRow: GlassPlate {
-    var onSelect: ((AgentScope) -> Void)?
-    var onToggle: ((Bool, AgentScope?) -> Void)?
-
-    private let scope = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let toggle = NSSwitch()
-    private let agent: AgentStatus
-    private let editable: Bool
-
-    init(agent: AgentStatus, preferred: AgentScope?, editable: Bool) {
-        self.agent = agent
-        self.editable = editable
+    init(agent: AgentStatus, preferred: AgentScope?, controls: [NSView]) {
         super.init(radius: 10, fill: Theme.sheetRowBG, stroke: Theme.sheetRowBorder)
         identifier = NSUserInterfaceItemIdentifier("agent-" + agent.id)
 
@@ -156,33 +157,7 @@ private final class AgentManagementRow: GlassPlate {
         labels.alignment = .leading
         labels.spacing = 3
 
-        scope.font = .systemFont(ofSize: 12)
-        scope.autoenablesItems = false
-        scope.setAccessibilityLabel("\(agent.name) 生效范围")
-        scope.target = self
-        scope.action = #selector(scopeChanged)
-        let selected = preferred.flatMap { agent.supportedScopes.contains($0) ? $0 : nil }
-        if selected == nil {
-            scope.addItem(withTitle: agent.supportedScopes.isEmpty ? "无可用范围" : "选择范围")
-        }
-        for value in agent.supportedScopes {
-            scope.addItem(withTitle: value.label)
-            scope.lastItem?.representedObject = value.rawValue
-        }
-        if let selected { scope.selectItem(withTitle: selected.label) }
-        scope.isEnabled = editable && agent.installed && !agent.supportedScopes.isEmpty
-
-        toggle.setAccessibilityLabel("启用 \(agent.name) 集成")
-        toggle.controlSize = .small
-        toggle.state = agent.enabled ? .on : .off
-        toggle.target = self
-        toggle.action = #selector(toggled)
-        updateToggle()
-
-        var controls: [NSView] = []
-        if agent.installed && !agent.supportedScopes.isEmpty { controls.append(scope) }
-        if !controls.isEmpty || agent.enabled { controls.append(toggle) }
-        let row = workspaceHorizontal([labels, NSView()] + controls, spacing: 10)
+        let row = workspaceHorizontal([labels, NSView()] + controls, spacing: 12)
         pinView(row, in: self, horizontal: 12, vertical: 8)
     }
 
@@ -199,17 +174,79 @@ private final class AgentManagementRow: GlassPlate {
         }
         let mcp = agent.mcpScope.map { $0 == .project ? "项目" : "全局" } ?? "待同步"
         let hook = agent.hookScope.map { $0 == .project ? "项目" : "全局" } ?? "无配置"
-        var values = ["MCP \(mcp)", "Hook \(hook)"]
-        if scope == .project { values.append("\(agent.syncedMirrors)/\(agent.totalMirrors) 个镜像") }
+        var values = agent.mcpScope != nil && agent.mcpScope == agent.hookScope
+            ? ["\(mcp) MCP / Hook"] : ["MCP \(mcp)", "Hook \(hook)"]
+        if scope == .project { values.append("\(agent.syncedMirrors)/\(agent.totalMirrors)") }
         return values.joined(separator: " · ")
     }
 
+}
+
+private final class AgentFeatureControls: NSStackView {
+    var onSelect: ((AgentScope) -> Void)?
+    var onToggle: ((Bool, AgentScope?) -> Void)?
+
+    private let scope = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let toggle = NSSwitch()
+    private let status: AgentFeatureStatus
+    private let fixedScope: AgentScope?
+    private let editable: Bool
+    private let installed: Bool
+
+    init(agent: AgentStatus, feature: String, status: AgentFeatureStatus, preferred: AgentScope?, editable: Bool) {
+        self.status = status
+        self.editable = editable
+        installed = agent.installed
+        let primary = feature == "remote"
+        fixedScope = !primary && status.supportedScopes.count == 1 ? status.supportedScopes.first : nil
+        super.init(frame: .zero)
+        orientation = .horizontal
+        alignment = .centerY
+        spacing = 5
+        let showFeature = primary || installed || status.enabled
+        if !primary && showFeature {
+            let label = makeLabel(status.title, size: 11, color: Theme.mutedText)
+            label.toolTip = status.detail.message.isEmpty ? status.name : status.detail.message
+            label.setContentCompressionResistancePriority(.required, for: .horizontal)
+            addArrangedSubview(label)
+        }
+
+        scope.font = .systemFont(ofSize: 12)
+        scope.autoenablesItems = false
+        scope.setAccessibilityLabel("\(agent.name) \(status.title) 生效范围")
+        scope.target = self
+        scope.action = #selector(scopeChanged)
+        let selected = preferred.flatMap { status.supportedScopes.contains($0) ? $0 : nil }
+        if selected == nil { scope.addItem(withTitle: "选择范围") }
+        for value in status.supportedScopes {
+            scope.addItem(withTitle: value.label)
+            scope.lastItem?.representedObject = value.rawValue
+        }
+        if let selected { scope.selectItem(withTitle: selected.label) }
+        scope.isEnabled = editable && agent.installed
+        let showScope = fixedScope == nil && agent.installed && !status.supportedScopes.isEmpty
+        if showScope { addArrangedSubview(scope) }
+
+        toggle.identifier = NSUserInterfaceItemIdentifier("agent-feature-" + feature)
+        toggle.setAccessibilityLabel("启用 \(agent.name) \(status.title)")
+        toggle.controlSize = .small
+        toggle.state = status.enabled ? .on : .off
+        toggle.target = self
+        toggle.action = #selector(toggled)
+        updateToggle()
+        if (!primary && showFeature) || showScope || status.enabled { addArrangedSubview(toggle) }
+        detachesHiddenViews = true
+        isHidden = arrangedSubviews.isEmpty
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
     private var selectedScope: AgentScope? {
-        (scope.selectedItem?.representedObject as? String).flatMap(AgentScope.init(rawValue:))
+        fixedScope ?? (scope.selectedItem?.representedObject as? String).flatMap(AgentScope.init(rawValue:))
     }
 
     private func updateToggle() {
-        toggle.isEnabled = editable && (agent.enabled || (agent.installed && selectedScope != nil))
+        toggle.isEnabled = editable && (status.enabled || (installed && selectedScope != nil))
     }
 
     @objc private func scopeChanged() {

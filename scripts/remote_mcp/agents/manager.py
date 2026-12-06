@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from .. import binding
+from . import features
 from .base import Context, HOOK_REL, REPO_SCRIPTS, SCOPES, SERVER_REL
 from .config_io import AgentError, Transaction, absolute, json_bytes, json_object, lock
 from .registry import adapters
@@ -30,21 +31,6 @@ def _preference(config):
         if config.get(key) in SCOPES:
             return config[key]
     return DEFAULT_SCOPE
-
-
-def _integrations(config):
-    records = config.get("agentIntegrations", {})
-    if not isinstance(records, dict):
-        raise AgentError("INVALID_CONFIG", "Ferret Agent 集成设置必须是对象。")
-    return records
-
-
-def _selected(config, agent_id):
-    record = _integrations(config).get(agent_id, {})
-    if (not isinstance(record, dict) or type(record.get("enabled", False)) is not bool
-            or record.get("scope", DEFAULT_SCOPE) not in SCOPES):
-        raise AgentError("INVALID_CONFIG", "Ferret Agent 集成设置无法识别。")
-    return record
 
 
 def _binding(path, transaction):
@@ -187,7 +173,7 @@ class Manager:
         synced = 0
         message = detail()
         try:
-            enabled = _selected(config, adapter.id).get("enabled", False)
+            enabled = features.preference(config, adapter.id).get("enabled", False)
             mcp, hooks, synced = adapter.status(mirrors)
             mcp_scope, hook_scope = _one_scope(mcp), _one_scope(hooks)
             if sum(mcp.values()) > 1 or sum(hooks.values()) > 1:
@@ -205,13 +191,19 @@ class Manager:
         except AgentError as error:
             message = failure(error)
         legacy_detected = adapter.id in legacy.get("agentIds", ())
-        return {
+        row = {
             "id": adapter.id, "name": adapter.display_name, "installed": detected,
             "supportedScopes": supported, "defaultScope": DEFAULT_SCOPE if DEFAULT_SCOPE in supported else None,
             "mcpScope": mcp_scope, "hookScope": hook_scope, "enabled": enabled,
             "syncedMirrors": synced, "totalMirrors": len(mirrors), "detail": message,
             "legacyMagpieDetected": legacy_detected,
         }
+
+        row["features"] = features.statuses(adapter, mirrors, config, row)
+        preview = row["features"].get("preview")
+        row["supportsPreview"] = preview is not None
+        row["previewEnabled"] = bool(preview and preview["enabled"])
+        return row
 
     def _reply(self, config, mirrors, agents=None, results=(), *, ok=True, legacy=None, mirror_issues=()):
         legacy = self._legacy(mirrors) if legacy is None else legacy
@@ -232,27 +224,31 @@ class Manager:
         legacy = self._legacy(list(dict.fromkeys([*registered, *paths])))
         return self._reply(config, paths, selected, legacy=legacy, mirror_issues=issues)
 
-    def _plan(self, adapter, scope, enabled, paths, transaction):
+    def _plan(self, adapter, scope, enabled, paths, transaction, feature):
         if not enabled or scope == "project":
-            adapter.revise(transaction, "global", self.context.home, False)
+            adapter.revise(transaction, "global", self.context.home, False, feature)
         if enabled and scope == "global":
             for mirror in paths:
-                adapter.revise(transaction, "project", mirror, False)
-            adapter.revise(transaction, "global", self.context.home, True)
-        elif "project" in adapter.supported_scopes():
+                adapter.revise(transaction, "project", mirror, False, feature)
+            adapter.revise(transaction, "global", self.context.home, True, feature)
+        elif "project" in adapter.supported_scopes(feature):
             for mirror in paths:
                 if enabled:
                     _prepare_binding(_binding(mirror, transaction), transaction)
-                adapter.revise(transaction, "project", mirror, enabled)
+                adapter.revise(transaction, "project", mirror, enabled, feature)
 
-    def apply(self, enabled, scope=None, agents=None, mirrors=None):
+    def apply(self, enabled, scope=None, agents=None, mirrors=None, feature="remote"):
+        supported = [adapter for adapter in self.adapters.values()
+                     if feature == "remote" or feature in adapter.managed_components()]
+        if not supported:
+            raise AgentError("UNKNOWN_FEATURE", "请求含未注册的 Agent 能力。")
         selected = self._ids(agents)
         with lock(self.lock_path):
             config, registered, paths, issues = self._inputs(mirrors, Transaction())
-            if not set(registered).issubset(paths):
+            if any("project" in adapter.supported_scopes(feature) for adapter in supported) and not set(registered).issubset(paths):
                 raise AgentError("INCOMPLETE_MIRRORS", "操作列表必须包含已登记的镜像。")
             ids = selected if selected is not None else [
-                agent for agent, adapter in self.adapters.items() if adapter.detect()
+                adapter.id for adapter in supported if adapter.detect()
             ]
             legacy = self._legacy(paths)
             results = []
@@ -261,25 +257,27 @@ class Manager:
                 transaction = Transaction()
                 config = json_object(transaction.read(self.config_path))
                 try:
-                    preference = _selected(config, agent)
-                    selected_scope = scope or preference.get("scope") or DEFAULT_SCOPE
-                    if enabled and selected_scope not in adapter.supported_scopes():
+                    scopes = adapter.supported_scopes(feature)
+                    default = DEFAULT_SCOPE if feature == "remote" else adapter.default_scope(feature)
+                    preference = features.preference(config, agent, feature, default)
+                    selected_scope = scope or preference.get("scope") or default
+                    if not scopes or (selected_scope not in scopes and (enabled or feature != "remote")):
                         error = detail("UNSUPPORTED_SCOPE", f"{adapter.display_name} 不支持此范围。")
                         results.append(result(agent, "failed" if len(ids) == 1 and agents else "skipped", error))
                         continue
                     if enabled and not adapter.detect():
                         raise AgentError("AGENT_NOT_INSTALLED", f"未找到 {adapter.display_name} 入口。")
-                    if enabled:
+                    if enabled and feature == "remote":
                         self._require_clear_legacy(agent, legacy)
-                    self._plan(adapter, selected_scope, enabled, paths, transaction)
+                    self._plan(adapter, selected_scope, enabled, paths, transaction, feature)
                     updated = dict(config)
                     if not {"sshHost", "desktopHost"}.intersection(updated):
                         updated.setdefault("servers", [])
-                    records = dict(_integrations(updated))
-                    records[agent] = {**preference, "enabled": enabled, "scope": selected_scope}
-                    updated["agentIntegrations"] = records
-                    updated["agentScope"] = _preference(config)
-                    updated.pop("magpieScope", None)
+                    features.update(updated, feature, agent,
+                                    {**preference, "enabled": enabled, "scope": selected_scope})
+                    if feature == "remote":
+                        updated["agentScope"] = _preference(config)
+                        updated.pop("magpieScope", None)
                     if updated != config:
                         previous = transaction.read(self.config_path)
                         backup = self.config_path.with_name("config.json.bak")
@@ -302,7 +300,7 @@ class Manager:
                 continue
             transaction = Transaction()
             try:
-                record = _selected(config, agent)
+                record = features.preference(config, agent)
                 if not record.get("enabled") or record.get("scope") != "project":
                     continue
                 if not adapter.detect():

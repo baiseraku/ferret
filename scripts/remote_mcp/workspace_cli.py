@@ -12,6 +12,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "remote_mcp"
 
+from preview_mcp.resolver import refresh_command
+
 from . import binding, mirror_docs, mirror_fs, remote_ops
 from .agents import cli as agent_cli
 from .agents.config_io import AgentError
@@ -152,6 +154,8 @@ def parser():
     stats.add_argument("--mirrors-json", required=True)
     stats.set_defaults(action=stats_all)
 
+    preview = _mirror_command(commands, "preview-refresh", refresh_command)
+    preview.add_argument("--remote-path", required=True)
     agent_cli.register_commands(commands)
     return cli
 

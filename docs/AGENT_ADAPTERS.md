@@ -1,6 +1,6 @@
 # Ferret Agent 适配器
 
-Ferret 内置开发文档。App 页面不显示本文件。适配器按需挂载 MCP、Hooks 和额度组件。集成管理默认范围为 `project`，仅对 Ferret 镜像项目生效。
+Ferret 内置开发文档。App 页面不显示本文件。适配器按需挂载 MCP、Hooks 和额度组件。远程工作区集成默认范围为 `project`，文件预览有独立的全局开关。
 
 ## 本机能力矩阵
 
@@ -180,6 +180,17 @@ Swift 根据 `agent-status` 返回的 `agents` 渲染行、名称、范围选项
 - 变更命令返回刷新后的 `agents` 与 `results`。每条结果包含 `agentId`、`mirrorPath`（无则 `null`）、`outcome` 和 `detail`。`outcome` 取 `applied`、`unchanged`、`skipped` 或 `failed`。范围批量操作跳过不支持的 Agent，显式单选不支持的范围则返回失败。
 - 命令行参数解析错误返回 `{"error": "说明"}`。命令级集成错误返回 `{"ok": false, "error": {"code": "…", "message": "…"}}`。
 
+## 文件预览 MCP
+
+五个内置适配器都通过 `attach("preview", PreviewComponent(...))` 注册 `ferret-preview`。它与 `ferret-remote` 共用 `MCPComponent`、原生配置读写、条目归属检查及同一事务锁。全局服务器名和入口分别为 `ferret-preview` 和 `preview_mcp/server.py`。
+
+- 管理面板中按 Agent 打开“文件预览 MCP”。CLI 使用 `agent-apply --feature preview --agent codex --enable`，停用时使用 `--disable`。省略 `--agent` 时处理已检测到的 Agent。省略 `--feature` 时沿用原远程集成及原有参数契约。
+- `agent-status` 每行的 `features` 以能力 ID 为键，返回 `name`、`title`、`enabled`、`mcpScope`、`supportedScopes`、`defaultScope` 和 `detail`。顶层 Agent 行仍保留远程集成字段，并提供 `supportsPreview`、`previewEnabled`。原生预览登记状态决定开关状态（未安装且未启用的 Agent 隐藏该开关），操作偏好存于 `agentFeatures.<feature>.<agent>`。
+- `preview_show` 接受 1–24 个文件。每项可带 `source`、`workspace`、`title`、`caption`、PDF 页码 `page` 和 `refresh`。默认追加并切换到最后一个提交的文件，同一规范化本机路径原位更新。`mode: "replace"` 会替换列表，`focus: true` 才聚焦。
+- `preview_list` 返回当前列表和选中索引，`preview_close` 隐藏窗口，可通过 `clear: true` 一并清空。选中索引从 0 开始，PDF 页码从 1 开始。
+- 普通项目可使用本机路径。镜像通过显式 `workspace`、MCP 根目录或当前目录识别，远程文件经现有缓存接口拉取。`preview-refresh --mirror PATH --remote-path REL` 用于面板重拉单个普通文件。图片、Web 和文本文件限 25 MiB，PDF 和通用预览限 100 MiB。敏感路径在解析后校验。
+- MCP 通过 `~/Library/Application Support/Ferret/run/preview.sock` 传递一行 JSON 请求并等待确认。本机监听校验对端 UID，socket 权限为 `0600`。测试可用 `FERRET_PREVIEW_SOCKET` 覆盖路径，并用 `FERRET_PREVIEW_AUTO_LAUNCH=0` 关闭自动拉起。拉起超时或 IPC 失败时，已解析或拉取的文件路径仍由 `localPaths` 返回。
+
 ## 组件与扩展入口
 
 每个 Agent 在一个模块里声明元信息和原生配置入口，并在 `AgentAdapter.mount_components()` 中用 `attach(kind, component)` 挂载所需组件。`component(kind)` 查询具体组件，`capabilities()` 返回已挂载能力。没有额度组件的 Agent（例如 ZCode）不会生成额度卡片。
@@ -260,11 +271,11 @@ class ExampleAdapter(AgentAdapter):
 
 注册后，`agent-status`、`agent-apply`、Hook 分发与 `quota read` 都通过同一条记录发现新 Agent。用隔离的 HOME 验证项目、全局、信任、冲突和重试，再用 v2 固件验证 Swift 卡片与滚动裁切。 [端到端测试](../app/tests/test_unified_agent.py)
 
-构建脚本将 `remote_mcp/`、`quota/` 和 `remote_plugin/` 作为同级目录打包到 `Ferret.app/Contents/Resources/`，并把本页复制到 `Resources/docs/`。脚本通过相邻资源目录导入，支持直接运行和包内模块导入。
+构建脚本将 `remote_mcp/`、`preview_mcp/`、`quota/` 和 `remote_plugin/` 作为同级目录打包到 `Ferret.app/Contents/Resources/`，并把本页复制到 `Resources/docs/`。脚本通过相邻资源目录导入，支持直接运行和包内模块导入。
 
 ## 文件写入与旧 Magpie 解绑
 
-- 允许修改的身份为 `ferret-remote`、`ferret-remote-guard` 及可证实归属的展开条目。用 ID、登记的命令及参数、受管来源或已知旧记录核对归属。同名异内容返回 `CONFLICT`。数组只删匹配成员。分组含用户成员时保留分组。
+- 允许修改的身份为 `ferret-remote`、`ferret-preview`、`ferret-remote-guard` 及可证实归属的展开条目。用 ID、登记的命令及参数、受管来源或已知旧记录核对归属。同名异内容返回 `CONFLICT`。数组只删匹配成员。分组含用户成员时保留分组。
 - 集成管理只打开白名单配置和 Ferret 绑定。凭据仅供各自的额度采集器读取。迁移、备份和日志使用非敏感数据。路径与错误输出不得带配置原文、认证头或环境值。
 - 路径从受信根逐段检查，拒绝任一符号链接、非普通目标文件和越界路径。用目录描述符及 `O_NOFOLLOW` 读取与复核。新建目录同样受检。最终写入以已验证的父目录描述符定位。
 - 锁内重新读取文件。校验归属和原始版本，再生成最小改动。TOML 和 YAML 要保留注释、键和值，YAML 标签按原文保留且不求值。JSON 保留全部非 Ferret 节点。格式无法安全编辑时返回错误。

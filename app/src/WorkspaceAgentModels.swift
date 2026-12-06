@@ -6,6 +6,21 @@ struct AgentDetail: Decodable {
     let runtimeState: String?
 }
 
+struct AgentFeatureStatus: Decodable {
+    let name: String
+    let title: String
+    let enabled: Bool
+    let mcpScope: AgentScope?
+    let supportedScopes: [AgentScope]
+    let defaultScope: AgentScope?
+    let detail: AgentDetail
+
+    func preferredScope(integration: AgentIntegration?) -> AgentScope? {
+        [integration?.scope, enabled ? mcpScope : nil, defaultScope].compactMap { $0 }
+            .first(where: supportedScopes.contains)
+    }
+}
+
 struct AgentStatus: Decodable, Identifiable {
     let id: String
     let name: String
@@ -19,6 +34,16 @@ struct AgentStatus: Decodable, Identifiable {
     let totalMirrors: Int
     let detail: AgentDetail
     let legacyMagpieDetected: Bool
+    let features: [String: AgentFeatureStatus]?
+
+    var managedFeatures: [String: AgentFeatureStatus] {
+        if let features, features["remote"] != nil { return features }
+        var values = features ?? [:]
+        values["remote"] = AgentFeatureStatus(name: "ferret-remote", title: "远程工作区", enabled: enabled,
+                                              mcpScope: mcpScope, supportedScopes: supportedScopes,
+                                              defaultScope: defaultScope, detail: detail)
+        return values
+    }
 
     func preferredScope(integration: AgentIntegration?) -> AgentScope? {
         let scopes = [integration?.scope, enabled ? mcpScope : nil, defaultScope]

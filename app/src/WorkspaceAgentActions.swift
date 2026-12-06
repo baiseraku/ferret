@@ -5,8 +5,8 @@ extension AppDelegate {
         guard !workspaceBusy, window.attachedSheet == nil else { return }
         let controller = AgentManagementController()
         guard let sheet = controller.window else { return }
-        controller.content.onApply = { [weak self] id, enabled, scope in
-            self?.applyWorkspaceAgent(id: id, enabled: enabled, scope: scope)
+        controller.content.onApply = { [weak self] id, feature, enabled, scope in
+            self?.applyWorkspaceAgent(id: id, feature: feature, enabled: enabled, scope: scope)
         }
         controller.content.onRefresh = { [weak self] in self?.refreshWorkspaceAgentStatus() }
         controller.content.onSync = { [weak self] in self?.syncWorkspaceAgents() }
@@ -43,6 +43,7 @@ extension AppDelegate {
         agentManagementController?.content.render(
             status: workspaceAgentStatus,
             integrations: config.agentIntegrations,
+            features: config.agentFeatures,
             busy: workspaceBusy || workspaceAgentLoading,
             message: message ?? workspaceAgentError
                 ?? (workspaceAgentLoading ? "正在读取状态…" : workspaceAgentStatus?.detail?.message)
@@ -51,17 +52,19 @@ extension AppDelegate {
         )
     }
 
-    private func applyWorkspaceAgent(id: String, enabled: Bool, scope: AgentScope?) {
+    private func applyWorkspaceAgent(id: String, feature: String, enabled: Bool, scope: AgentScope?) {
         guard let agent = workspaceAgentStatus?.agents.first(where: { $0.id == id }),
-              !enabled || (agent.installed && scope.map(agent.supportedScopes.contains) == true),
+              let component = agent.managedFeatures[feature],
+              !enabled || (agent.installed && scope.map(component.supportedScopes.contains) == true),
               beginAgentOperation(enabled ? "正在应用 \(agent.name) 集成…" : "正在关闭 \(agent.name) 集成…")
         else { return }
 
-        var arguments = ["agent-apply", enabled ? "--enable" : "--disable", "--agent", id, "--config", CONFIG_FILE]
+        var arguments = ["agent-apply", enabled ? "--enable" : "--disable", "--agent", id,
+                         "--feature", feature, "--config", CONFIG_FILE]
         if enabled, let scope { arguments += ["--scope", scope.rawValue] }
         workspaceClient.request(AgentStatusReply.self, arguments, timeout: 150) { [weak self] result in
             guard let self else { return }
-            self.agentManagementController?.content.clearScopeSelection(for: id)
+            self.agentManagementController?.content.clearScopeSelection(for: id, feature: feature)
             let message = enabled ? "已更新 \(agent.name) 集成" : "已关闭 \(agent.name) 集成"
             self.finishAgentOperation(result, success: message, failure: "更新 \(agent.name) 集成失败")
         }
@@ -144,6 +147,7 @@ extension AppDelegate {
         } else {
             config.agentScope = loaded.config.agentScope
             config.agentIntegrations = loaded.config.agentIntegrations
+            config.agentFeatures = loaded.config.agentFeatures
         }
 
         let message: String

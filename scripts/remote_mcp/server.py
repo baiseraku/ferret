@@ -141,6 +141,18 @@ def _valid_id(value):
 
 
 class Server:
+    name = "ferret-remote"
+
+    def list_tools(self):
+        return [schema for schema, _ in TOOLS.values()]
+
+    def execute_tool(self, params, roots):
+        return tool_result(params, roots, self.cwd)
+
+    def needs_roots(self, params):
+        arguments = params.get("arguments", {})
+        return isinstance(arguments, dict) and "workspace" not in arguments
+
     def __init__(self, output, cwd=None, max_workers=8):
         self.output = output
         self.cwd = cwd
@@ -263,12 +275,11 @@ class Server:
     def dispatch(self, request):
         request_id = request.get("id")
         params = request.get("params", {})
-        arguments = params.get("arguments", {})
         with self._state_lock:
             duplicate = request_id in self._inflight or any(
                 queued.get("id") == request_id for queued in self.waiting_for_roots)
             if (not duplicate and not self._closing and self.roots_pending is not None
-                    and isinstance(arguments, dict) and "workspace" not in arguments):
+                    and self.needs_roots(params)):
                 # Cancellation removes the queued request before roots arrive.
                 self.waiting_for_roots.append(request)
                 return
@@ -291,7 +302,7 @@ class Server:
                     if token.is_cancelled():
                         return
                     try:
-                        result = tool_result(params, roots, self.cwd)
+                        result = self.execute_tool(params, roots)
                     except ssh_pool.RequestCancelledError:
                         return
                     except ValueError as error:
@@ -353,11 +364,11 @@ class Server:
                     raise ValueError("Invalid initialize capabilities or protocol version")
                 self.roots_supported = isinstance(capabilities.get("roots"), dict)
                 result = {"protocolVersion": version, "capabilities": {"tools": {}},
-                          "serverInfo": {"name": "ferret-remote", "version": "1.0.0"}}
+                          "serverInfo": {"name": self.name, "version": "1.0.0"}}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": [schema for schema, _ in TOOLS.values()]}
+                result = {"tools": self.list_tools()}
             elif method == "tools/call":
                 self.dispatch(request)
                 return
@@ -403,8 +414,8 @@ def _flush_best_effort(stream, timeout=0.2):
     done.wait(timeout)
 
 
-def main():
-    server = Server(sys.stdout)
+def main(server_type=Server):
+    server = server_type(sys.stdout)
     if not server.serve(sys.stdin):
         # A worker stuck writing to a full, unread stdout pipe would make the
         # concurrent.futures atexit hook hang after stdin EOF: skip it entirely.

@@ -7,6 +7,7 @@ extension AppDelegate {
         main.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "显示窗口", action: #selector(onShowWindow), keyEquivalent: "0")
+        appMenu.addItem(withTitle: "打开文件预览", action: #selector(onShowPreview), keyEquivalent: "")
         let dockItem = NSMenuItem(title: "随窗口隐藏 Dock 图标", action: #selector(onToggleDockVisibility), keyEquivalent: "")
         dockItem.state = hideDockWhenWindowHidden ? .on : .off
         appMenu.addItem(dockItem)
@@ -54,6 +55,10 @@ extension AppDelegate {
         refreshSSHPreview()
     }
 
+    @objc func onShowPreview() {
+        previewPanel.present(focus: true)
+    }
+
     @objc func onToggleDockVisibility() {
         hideDockWhenWindowHidden.toggle()
         syncDockOptionUI()
@@ -76,6 +81,7 @@ extension AppDelegate {
         let bar = StatusBarController(quotaClient: quotaClient)
         bar.hideDockWhenWindowHidden = hideDockWhenWindowHidden
         bar.onShowWindow = { [weak self] in self?.onShowWindow() }
+        bar.onShowPreview = { [weak self] in self?.onShowPreview() }
         bar.onToggleDock = { [weak self] in self?.onToggleDockVisibility() }
         bar.onRefreshProxy = { [weak self] in self?.onRefreshProxy() }
         bar.onOpenRefresh = { [weak self] in
@@ -148,6 +154,9 @@ extension AppDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        previewIPC.stop()
+        annotationStore.cleanup()
+        statusBar?.setSleeping(true)
         proxyTimer?.invalidate()
         proxyTimer = nil
         quotaClient.cancel()
@@ -156,6 +165,7 @@ extension AppDelegate {
 
     @objc func onSystemSleep() {
         isSleeping = true
+        statusBar?.setSleeping(true)
         proxyVersion += 1
         proxyPending = false
         proxyTimer?.invalidate()
@@ -166,6 +176,7 @@ extension AppDelegate {
 
     @objc func onSystemWake() {
         isSleeping = false
+        statusBar?.setSleeping(false)
         proxyVersion += 1
         updateProxyTimer()
         refreshProxy()

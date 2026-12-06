@@ -179,17 +179,20 @@ def _mtime_ns(info):
     return info["mtimeNs"] if "mtimeNs" in info else round(info["mtime"] * 1_000_000_000)
 
 
-def cache_pull(workspace, paths, max_file_bytes=20 * 1024 * 1024, force=False):
+def cache_pull(workspace, paths, max_file_bytes=20 * 1024 * 1024, force=False, *, regular_only=False):
     remote_ops.number(max_file_bytes, "max_file_bytes", 1)
     binding.check_sandbox(workspace.sandbox, "read", ".", workspace.remote_path)
     mirror = workspace.mirror_dir
-    requested, skipped = _paths(workspace, paths, expand=True)
+    requested, skipped = _paths(workspace, paths, expand=not regular_only)
     result = {"pulled": [], "conflicts": [], "skipped": skipped, "localPaths": {}}
     control = binding.real_child(mirror, ".ferret")
     with binding.directory_lock(control):
         binding.append_audit(mirror, "remote_cache_pull", {"paths": requested, "force": force})
         index = _index(control)
-        inventory = remote_ops.stat_many(workspace, requested, expand=True) if requested else {}
+        options = {"regular_only": True} if regular_only else {"expand": True}
+        inventory = remote_ops.stat_many(workspace, requested, **options) if requested else {}
+        if regular_only and any(not info or info["type"] != "file" for info in inventory.values()):
+            raise ValueError("Expected an existing regular remote file")
         plan = _plan(workspace, inventory, index, "pull", result, force)
         for relative, local, remote, _ in plan:
             if remote["size"] > max_file_bytes:
@@ -198,7 +201,8 @@ def cache_pull(workspace, paths, max_file_bytes=20 * 1024 * 1024, force=False):
             local_path = binding.safe_cache_path(mirror, relative)
             data = None
             if force or _fingerprint(local) != _fingerprint(remote):
-                data = remote_ops.fetch_blob(workspace, relative, max_file_bytes, remote)
+                options = {"regular_only": True} if regular_only else {}
+                data = remote_ops.fetch_blob(workspace, relative, max_file_bytes, remote, **options)
                 mode = local["mode"] if local else 0o600
                 with mirror_fs.staged_file(mirror, data, mode=mode, mtime_ns=_mtime_ns(remote)) as staged:
                     _unchanged(workspace, relative, local)

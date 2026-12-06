@@ -8,6 +8,7 @@ from .formats.json_config import JsonHookGroups
 from .formats.toml_config import TomlMCP, contains_inline_hook
 from .quota_component import QuotaComponent, credential_modified, profile_matches
 from .native_components import HookComponent, MCPComponent
+from .preview_component import PreviewComponent
 
 
 class CodexAdapter(AgentAdapter):
@@ -17,6 +18,7 @@ class CodexAdapter(AgentAdapter):
     app = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
 
     def mount_components(self):
+        self.attach("preview", PreviewComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target, prepare=self._check_inline_hook))
         self.attach("hooks", HookComponent(self, self._hook_target, trust_scopes=("project", "global")))
         self.attach("quota", CodexQuota(self))
@@ -26,9 +28,10 @@ class CodexAdapter(AgentAdapter):
             return self.context.user_dir(".codex", "CODEX_HOME")
         return root / ".codex"
 
-    def _mcp_target(self, scope, root, transaction):
+    def _mcp_target(self, scope, root, transaction, *, component=None):
         folder = self._directory(scope, root)
-        return TomlMCP(folder / "config.toml", self.mcp_component.value(), self.mcp_component.owns)
+        mcp = component or self.mcp_component
+        return TomlMCP(folder / "config.toml", mcp.value(), mcp.owns, mcp.name)
 
     def _hook_target(self, scope, root, transaction):
         folder = self._directory(scope, root)

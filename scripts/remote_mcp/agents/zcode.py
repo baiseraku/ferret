@@ -7,6 +7,7 @@ from .config_io import json_object
 from .formats.json_config import JsonEntry, JsonHookGroups, object_at
 from .hook_protocol import AliasedHookProtocol
 from .native_components import HookComponent, MCPComponent
+from .preview_component import PreviewComponent
 
 
 class ZCodeAdapter(AgentAdapter):
@@ -16,6 +17,7 @@ class ZCodeAdapter(AgentAdapter):
     app = Path("/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs")
 
     def mount_components(self):
+        self.attach("preview", PreviewComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target, prepare=self._clear_mcp_alternates))
         self.attach("hooks", HookComponent(self, self._hook_target, prepare=self._clear_hook_alternate,
                                            protocol=AliasedHookProtocol(), trust_scopes=("project",)))
@@ -25,8 +27,9 @@ class ZCodeAdapter(AgentAdapter):
             return root / ".zcode/cli/config.json", None, None
         return root / ".zcode/config.json", root / "zcode.json", root / ".agents/mcp.json"
 
-    def _mcp(self, path, parents=("mcp", "servers")):
-        return JsonEntry(path, parents, MCP, self.mcp_component.value(type="stdio"), self.mcp_component.owns)
+    def _mcp(self, path, parents=("mcp", "servers"), *, component=None):
+        mcp = component or self.mcp_component
+        return JsonEntry(path, parents, mcp.name, mcp.value(type="stdio"), mcp.owns)
 
     def _hooks(self, path):
         handler = {"type": "process", "command": PYTHON, "args": self.hook_component.args()}
@@ -36,10 +39,10 @@ class ZCodeAdapter(AgentAdapter):
         }
         return JsonHookGroups(path, ("hooks", "events"), groups, self.hook_component.owns)
 
-    def _mcp_target(self, scope, root, transaction):
+    def _mcp_target(self, scope, root, transaction, *, component=None):
         native, alternate, compatible = self._paths(scope, root)
         if compatible is None:
-            return self._mcp(native)
+            return self._mcp(native, component=component)
         parents = ("mcp", "servers")
         paths = (native, alternate) if alternate else (native,)
         def has_user_servers(path, keys):
@@ -49,8 +52,8 @@ class ZCodeAdapter(AgentAdapter):
         native_servers = any(has_user_servers(path, parents) for path in paths)
         compatible_servers = has_user_servers(compatible, ("mcpServers",))
         if compatible_servers and not native_servers:
-            return self._mcp(compatible, ("mcpServers",))
-        return self._mcp(native)
+            return self._mcp(compatible, ("mcpServers",), component=component)
+        return self._mcp(native, component=component)
 
     def _hook_target(self, scope, root, transaction):
         native, _, _ = self._paths(scope, root)

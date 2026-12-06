@@ -57,6 +57,13 @@ enum LiquidGlassCapture {
             try capture(panel, to: folder.appendingPathComponent(agentPanelName(tone)))
             panel.orderOut(nil)
 
+            let previewPanel = try makePreviewPanel(appearance: appearance)
+            let previewWindow = previewPanel.window!
+            previewWindow.makeKeyAndOrderFront(nil)
+            settle()
+            try capture(previewWindow, to: folder.appendingPathComponent("preview-panel-\(tone).png"))
+            previewWindow.orderOut(nil)
+
             for preview in PopoverPreview.allCases {
                 let content = try LiquidGlassFixture.popover(appearance: appearance, short: preview.isShort)
                 let popover = NSPopover()
@@ -95,6 +102,16 @@ enum LiquidGlassCapture {
             settle()
             try render(panelWindow.contentView!, to: folder.appendingPathComponent(agentPanelName(tone)))
 
+            let previewPanel = try makePreviewPanel(appearance: appearance)
+            let previewWindow = previewPanel.window!
+            let previewContent = previewWindow.contentView!
+            let previewFrame = previewContent.superview.flatMap {
+                $0.bounds.size == previewWindow.frame.size ? $0 : nil
+            } ?? previewContent
+            try render(previewFrame, to: folder.appendingPathComponent("preview-panel-\(tone).png"))
+            try PreviewFixture.annotate(previewPanel)
+            try render(previewFrame, to: folder.appendingPathComponent("preview-annotate-\(tone).png"))
+
             for preview in PopoverPreview.allCases {
                 let content = try LiquidGlassFixture.popover(appearance: appearance, short: preview.isShort)
                 let host = NSWindow(contentRect: NSRect(origin: .zero, size: content.preferredContentSize),
@@ -112,6 +129,13 @@ enum LiquidGlassCapture {
                 try render(shell, to: folder.appendingPathComponent(preview.filename(tone)))
             }
         }
+    }
+
+    private static func makePreviewPanel(appearance: NSAppearance) throws -> PreviewPanelController {
+        let fixture = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("preview-fixture-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+        return try PreviewFixture.panel(appearance: appearance, folder: fixture)
     }
 
     private static let appearances: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]

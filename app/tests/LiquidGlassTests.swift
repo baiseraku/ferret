@@ -184,7 +184,7 @@ func runLiquidGlassTests() throws {
         expect(!toggle.isEnabled && range.itemArray.compactMap { $0.representedObject as? String } == ["global"],
                "An Agent with only global scope requires an explicit range selection")
         var settings: (String, Bool, AgentScope?)?
-        panel.content.onApply = { settings = ($0, $1, $2) }
+        panel.content.onApply = { id, _, enabled, scope in settings = (id, enabled, scope) }
         range.selectItem(withTitle: AgentScope.global.label)
         _ = range.sendAction(range.action, to: range.target)
         expect(toggle.isEnabled && settings == nil, "Choosing global alone does not enable an Agent")

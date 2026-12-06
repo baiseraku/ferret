@@ -107,15 +107,26 @@ class AgentAdapter:
     def hook_command(self):
         return self.hook_component.command()
 
-    def _integration(self, scope):
+    def managed_components(self):
+        from .native_components import MCPComponent
+
+        return {mcp.feature: mcp for mcp in self._components.values() if isinstance(mcp, MCPComponent)}
+
+    def default_scope(self, feature):
+        scopes = self.supported_scopes(feature)
+        return next(iter(scopes), None)
+
+    def _integration(self, scope, feature="remote"):
+        components = (self.mcp_component, self.hook_component) if feature == "remote" else (
+            self.managed_components().get(feature),)
         return tuple(component if component is not None and scope in component.scopes else None
-                     for component in (self.mcp_component, self.hook_component))
+                     for component in components)
 
-    def supported_scopes(self):
-        return [scope for scope in SCOPES if any(self._integration(scope))]
+    def supported_scopes(self, feature="remote"):
+        return [scope for scope in SCOPES if any(self._integration(scope, feature))]
 
-    def revise(self, transaction, scope, root, enabled):
-        components = self._integration(scope)
+    def revise(self, transaction, scope, root, enabled, feature="remote"):
+        components = self._integration(scope, feature)
         if enabled and not any(components):
             raise AgentError("UNSUPPORTED_SCOPE", f"{self.display_name} 不支持此范围。")
         for component in components:

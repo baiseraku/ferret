@@ -1,10 +1,11 @@
 """MiniMax Code's project MCP config and native JSON hooks."""
 
-from .base import AgentAdapter, MCP
+from .base import AgentAdapter
 from .config_io import AgentError, json_bytes, json_object
 from .formats.json_config import JsonEntry, JsonHookGroups, object_at
 from .quota_component import QuotaComponent, profile_matches
 from .native_components import HookComponent, MCPComponent
+from .preview_component import PreviewComponent
 
 
 class MiniMaxAdapter(AgentAdapter):
@@ -13,6 +14,7 @@ class MiniMaxAdapter(AgentAdapter):
     executables = ("mcode", "minimax")
 
     def mount_components(self):
+        self.attach("preview", PreviewComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target))
         self.attach("hooks", HookComponent(self, self._hook_target, trust_scopes=("project",),
                                            prepare=self._ensure_hook_enabled))
@@ -21,10 +23,10 @@ class MiniMaxAdapter(AgentAdapter):
     def _home(self):
         return self.context.user_dir(".minimax", "MINIMAX_DATA_DIR", "MAVIS_DATA_DIR")
 
-    def _mcp_target(self, scope, root, transaction):
+    def _mcp_target(self, scope, root, transaction, *, component=None):
         path = root / ".mcp.json" if scope == "project" else self._home() / "mcp.json"
-        mcp = self.mcp_component
-        return JsonEntry(path, ("mcpServers",), MCP, mcp.value(type="stdio"), mcp.owns)
+        mcp = component or self.mcp_component
+        return JsonEntry(path, ("mcpServers",), mcp.name, mcp.value(type="stdio"), mcp.owns)
 
     def _hook_target(self, scope, root, transaction):
         path = root / ".minimax/hooks.json" if scope == "project" else self._home() / "hooks.json"

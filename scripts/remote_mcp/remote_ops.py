@@ -192,15 +192,15 @@ def doc_stat(workspace, path):
     return _file_tool(workspace, "refresh-docs", "stat", path)
 
 
-def stat_many(workspace, paths, *, expand=False):
+def stat_many(workspace, paths, *, expand=False, regular_only=False):
     return _request(workspace.probe_host, _HELPER, "stat_many",
-                    {"base": workspace.remote_path, "paths": paths, "expand": expand})
+                    {"base": workspace.remote_path, "paths": paths, "expand": expand, "regular_only": regular_only})
 
 
-def fetch_blob(workspace, path, max_bytes, expected=None):
+def fetch_blob(workspace, path, max_bytes, expected=None, *, regular_only=False):
     output = _request(workspace.probe_host, _HELPER, "fetch_blob", {
         "path": binding.normalize_remote_path(path, workspace.remote_path), "root": workspace.remote_path,
-        "max_bytes": max_bytes, "expected": expected,
+        "max_bytes": max_bytes, "expected": expected, "regular_only": regular_only,
     }, raw=True, timeout=120, retryable=True)
     if len(output) > max_bytes or (expected is not None and len(output) != expected["size"]):
         raise ValueError(f"SSH transfer returned an unexpected byte count: {path}")

@@ -50,6 +50,7 @@ def register_commands(commands):
     operation.add_argument("--enable", dest="enabled", action="store_true")
     operation.add_argument("--disable", dest="enabled", action="store_false")
     apply.add_argument("--scope", choices=SCOPES)
+    apply.add_argument("--feature", default="remote")
     apply.set_defaults(action=_apply)
 
     for name, action in (("agent-sync-mirror", _sync), ("agent-detach-mirror", _detach)):

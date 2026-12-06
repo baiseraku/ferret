@@ -13,7 +13,7 @@ for source in "$ROOT"/src/*.swift; do
 done
 /usr/bin/swiftc -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
   -module-cache-path "$MODULE_CACHE" "${sources[@]}" "$ROOT"/tests/*.swift \
-  -o "$ROOT/build/tests/WorkspaceTests" -framework Cocoa -framework Network
+  -o "$ROOT/build/tests/WorkspaceTests" -framework Cocoa -framework Network -framework PDFKit -framework WebKit -framework Quartz
 
 cd "$REPO"
 /usr/bin/python3 -B - "$ROOT/build/tests/WorkspaceTests" "$@" <<'PY'

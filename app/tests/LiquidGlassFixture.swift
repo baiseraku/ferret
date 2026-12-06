@@ -81,7 +81,12 @@ enum LiquidGlassFixture {
                     "syncedMirrors": enabled ? 3 : 0, "totalMirrors": 3,
                     "detail": ["code": message.isEmpty ? "OK" : "TRUST_REQUIRED",
                                "message": message, "runtimeState": message.isEmpty ? "unknown" : "pendingTrust"],
-                    "legacyMagpieDetected": legacy]
+                    "legacyMagpieDetected": legacy,
+                    "features": ["preview": [
+                        "name": "ferret-preview", "title": "文件预览 MCP", "enabled": id == "codex",
+                        "supportedScopes": ["global"], "defaultScope": "global",
+                        "detail": ["code": "OK", "message": ""],
+                    ]]]
         }
 
         var agents = [row("antigravity", "Antigravity", enabled: true),

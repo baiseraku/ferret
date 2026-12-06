@@ -8,6 +8,7 @@ from .config_io import AgentError, directory
 from .formats.yaml_config import YamlMCP
 from .native_components import MCPComponent
 from .quota_component import QuotaComponent, credential_modified
+from .preview_component import PreviewComponent
 
 
 class DSHAdapter(AgentAdapter):
@@ -16,17 +17,19 @@ class DSHAdapter(AgentAdapter):
     executables = ("dsh", "dsh-tui")
 
     def mount_components(self):
+        self.attach("preview", PreviewComponent(self, self._target))
         self.attach("mcp", MCPComponent(self, self._target, scopes=("global",), prepare=self._clear_profiles))
         self.attach("quota", DeepSeekQuota(self))
 
     def _home(self):
         return self.context.user_dir(".dsh", "DSH_HOME")
 
-    def _entry(self, patch):
-        return YamlMCP(patch, self.mcp_component.value(), self.mcp_component.owns)
+    def _entry(self, patch, component=None):
+        mcp = component or self.mcp_component
+        return YamlMCP(patch, mcp.value(), mcp.owns, mcp.name)
 
-    def _target(self, scope, root, transaction):
-        return self._entry(self._home() / "cordis.patch.yml")
+    def _target(self, scope, root, transaction, *, component=None):
+        return self._entry(self._home() / "cordis.patch.yml", component)
 
     def _clear_profiles(self, transaction, scope, root, enabled, target):
         profiles = self._home() / "profiles"

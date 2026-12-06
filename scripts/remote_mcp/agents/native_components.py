@@ -2,7 +2,7 @@
 
 import shlex
 
-from .base import HOOK_REL, PYTHON, SCOPES, SERVER_REL
+from .base import HOOK_REL, MCP, PYTHON, REPO_SCRIPTS, SCOPES, SERVER_REL
 from .hook_protocol import StandardHookProtocol
 
 
@@ -26,8 +26,19 @@ class NativeConfigComponent:
 
 
 class MCPComponent(NativeConfigComponent):
+    feature = "remote"
+    name = MCP
+    title = "远程工作区"
+    relative_script = SERVER_REL
+
+    @property
+    def script(self):
+        if self.relative_script == SERVER_REL:
+            return self.agent.context.mcp_script
+        return REPO_SCRIPTS / self.relative_script
+
     def value(self, **extra):
-        return {**extra, "command": PYTHON, "args": ["-u", str(self.agent.context.mcp_script)]}
+        return {**extra, "command": PYTHON, "args": ["-u", str(self.script)]}
 
     def owns(self, entry):
         if not isinstance(entry, dict) or entry.get("command") != PYTHON:
@@ -35,10 +46,11 @@ class MCPComponent(NativeConfigComponent):
         args = entry.get("args")
         if (not isinstance(args, list) or len(args) != 2 or args[0] != "-u"
                 or not isinstance(args[1], str)
-                or args[1] not in self.agent.context.script_paths(SERVER_REL, self.agent.context.mcp_script)):
+                or args[1] not in self.agent.context.script_paths(self.relative_script, self.script)):
             return False
         return all(key in ("command", "args", "type", "transport", "serverName")
                    for key in entry)
+
 
 class HookComponent(NativeConfigComponent):
     def __init__(self, agent, target, *, scopes=SCOPES, prepare=None, protocol=None, trust_scopes=()):

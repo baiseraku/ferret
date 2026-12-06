@@ -7,6 +7,7 @@ from .formats.json_config import JsonEntry
 from .hook_protocol import AntigravityHookProtocol
 from .quota_component import QuotaComponent
 from .native_components import HookComponent, MCPComponent
+from .preview_component import PreviewComponent
 
 
 class AntigravityAdapter(AgentAdapter):
@@ -16,6 +17,7 @@ class AntigravityAdapter(AgentAdapter):
     app = Path("/Applications/Antigravity.app/Contents/MacOS/Antigravity")
 
     def mount_components(self):
+        self.attach("preview", PreviewComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target, prepare=self._clear_legacy_mcp))
         self.attach("hooks", HookComponent(self, self._hook_target, protocol=AntigravityHookProtocol(),
                                            prepare=self._clear_legacy_hooks))
@@ -24,15 +26,15 @@ class AntigravityAdapter(AgentAdapter):
     def _folder(self, scope, root):
         return self.context.home / ".gemini/config" if scope == "global" else root / ".agents"
 
-    def _mcp_target(self, scope, root, transaction):
-        return self._mcp(self._folder(scope, root))
+    def _mcp_target(self, scope, root, transaction, *, component=None):
+        return self._mcp(self._folder(scope, root), component)
 
     def _hook_target(self, scope, root, transaction):
         return self._hooks(self._folder(scope, root), allow_old=scope == "project")
 
-    def _mcp(self, folder):
-        return JsonEntry(folder / "mcp_config.json", ("mcpServers",), MCP,
-                         self.mcp_component.value(), self.mcp_component.owns)
+    def _mcp(self, folder, component=None):
+        mcp = component or self.mcp_component
+        return JsonEntry(folder / "mcp_config.json", ("mcpServers",), mcp.name, mcp.value(), mcp.owns)
 
     def _hooks(self, folder, *, allow_old=False):
         handler = {"type": "command", "command": self.hook_command(), "timeout": 10}
