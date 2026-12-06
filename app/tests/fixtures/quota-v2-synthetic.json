@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T12:00:00Z",
+  "cards": [
+    {
+      "id": "synthetic-agent",
+      "agentId": "synthetic-agent",
+      "title": "Synthetic Agent",
+      "status": "fresh",
+      "source": "syntheticUsage",
+      "plan": "studio",
+      "sampledAt": "2026-12-06T12:00:00Z",
+      "checkedAt": "2026-12-06T12:00:00Z",
+      "fromCache": false,
+      "emptyMessage": "暂无合成额度",
+      "payload": {
+        "accountAvailable": true,
+        "balances": [
+          {"currency": "CNY", "total": "61.93", "details": [{"label": "充值", "value": "59.63"}, {"label": "赠金", "value": "2.30"}]},
+          {"currency": "EUR", "total": "19.50"}
+        ],
+        "subscription": {"expiresAt": "2026-12-22T12:00:00Z", "renewsAt": "2027-01-22T12:00:00Z", "fromToken": false},
+        "notices": [{"text": "合成提示", "tone": "warning"}],
+        "windowGroups": [
+          {"id": "short-and-long", "label": "套餐窗口", "layout": "columns", "windows": [
+            {"id": "5h", "kind": "5h", "label": "5 小时", "durationSeconds": 18000, "remainingPercent": 40, "resetsAt": "2026-12-06T14:30:00Z"},
+            {"id": "weekly", "kind": "weekly", "label": "周", "durationSeconds": 604800, "remainingPercent": 78, "resetsAt": "2026-12-10T00:00:00Z"}
+          ]},
+          {"id": "month", "windows": [
+            {"id": "monthly", "kind": "monthly", "remainingPercent": 75, "durationSeconds": 2592000, "resetsAt": "2026-12-21T12:00:00Z", "remainingCount": 750, "totalCount": 1000, "countUnit": "次", "notes": ["×1.5 月倍率"]}
+          ]}
+        ]
+      }
+    }
+  ]
+}

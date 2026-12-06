@@ -84,7 +84,7 @@ final class RemoteDirPickerController: NSWindowController, NSTableViewDataSource
 
         for label in [remotePreview, localPreview, feedback] {
             label.font = .systemFont(ofSize: 12)
-            label.textColor = .secondaryLabelColor
+            label.textColor = Theme.mutedText
             label.lineBreakMode = .byTruncatingMiddle
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
@@ -99,9 +99,8 @@ final class RemoteDirPickerController: NSWindowController, NSTableViewDataSource
         root.spacing = 10
         root.setCustomSpacing(4, after: remotePreview)
 
-        let content = AdaptiveView()
-        content.fillColor = Theme.windowBG
-        sheet.contentView = content
+        [goButton, upButton, refreshButton, cancelButton, createButton].forEach(styleSheetButton)
+        let content = installWindowMaterial(in: sheet, material: .sheet)
         root.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(root)
         NSLayoutConstraint.activate([
@@ -127,7 +126,7 @@ final class RemoteDirPickerController: NSWindowController, NSTableViewDataSource
             table.addTableColumn(column)
         }
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        table.usesAlternatingRowBackgroundColors = true
+        table.backgroundColor = .clear
         table.rowHeight = 24
         table.dataSource = self
         table.delegate = self
@@ -135,6 +134,7 @@ final class RemoteDirPickerController: NSWindowController, NSTableViewDataSource
         table.doubleAction = #selector(enterDirectory)
         table.setAccessibilityLabel("远端目录内容")
         let scroll = BorderedScrollView()
+        scroll.drawsBackground = false
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         return scroll

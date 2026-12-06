@@ -45,7 +45,7 @@ final class ServerFormController: NSWindowController, NSTextFieldDelegate {
             field.heightAnchor.constraint(equalToConstant: 24).isActive = true
         }
         previewLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        previewLabel.textColor = .secondaryLabelColor
+        previewLabel.textColor = Theme.mutedText
         previewLabel.maximumNumberOfLines = 4
         previewLabel.lineBreakMode = .byWordWrapping
         previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -56,7 +56,7 @@ final class ServerFormController: NSWindowController, NSTextFieldDelegate {
         let lockNote = NSTextField(wrappingLabelWithString:
             lockedHost ? "已有镜像绑定或正在创建，只能修改显示名；新建服务器可换用别的别名。" : "")
         lockNote.font = .systemFont(ofSize: 12)
-        lockNote.textColor = .secondaryLabelColor
+        lockNote.textColor = Theme.mutedText
         lockNote.isHidden = !lockedHost
 
         let openButton = NSButton(title: "打开 SSH 配置", target: self, action: #selector(openSSHConfig))
@@ -78,7 +78,7 @@ final class ServerFormController: NSWindowController, NSTextFieldDelegate {
         func caption(_ text: String) -> NSTextField {
             let label = NSTextField(labelWithString: text)
             label.font = .systemFont(ofSize: 12, weight: .medium)
-            label.textColor = .secondaryLabelColor
+            label.textColor = Theme.mutedText
             return label
         }
         let stack = NSStackView(views: [
@@ -91,9 +91,8 @@ final class ServerFormController: NSWindowController, NSTextFieldDelegate {
         stack.setCustomSpacing(12, after: lockNote)
         stack.setCustomSpacing(12, after: previewLabel)
 
-        let content = AdaptiveView()
-        content.fillColor = Theme.windowBG
-        sheet.contentView = content
+        [openButton, refreshButton, cancel, saveButton].forEach(styleSheetButton)
+        let content = installWindowMaterial(in: sheet, material: .sheet)
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -266,7 +265,6 @@ extension AppDelegate {
             refreshSSHPreview()
             refreshSSHStatus()
             refreshWorkspaceSizes()
-            onRefreshMagpieStatus()
             showAction(server.name.isEmpty ? "服务器已保存" : "已保存服务器 \(server.name)")
             return nil
         }
@@ -296,7 +294,6 @@ extension AppDelegate {
             refreshSSHPreview()
             refreshSSHStatus()
             refreshWorkspaceSizes()
-            onRefreshMagpieStatus()
             showAction("已移除 \(server.name)；工作区、镜像和 SSH 配置保留")
         }
     }

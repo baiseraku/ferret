@@ -201,3 +201,27 @@ enum MiniMaxPresentation {
         return "×\(whole).\(fraction) 周倍率"
     }
 }
+
+extension MiniMaxPresentation {
+    static func payload(_ data: MiniMaxData) -> QuotaPayload {
+        let notices = missingGroupLabels(data).map {
+            QuotaNotice(text: "\($0) · 当前套餐未包含", tone: .muted)
+        }
+        let weekly = rows(data).filter { $0.window.id == "weekly" }
+        let windows = weekly.enumerated().map { index, row in
+            let window = row.window
+            let group = row.shared ? "共享周额度" : row.groupLabel
+            return QuotaWindow(id: "weekly-\(index + 1)", kind: .weekly, label: "\(group) · 周",
+                               durationSeconds: window.durationSeconds ?? 604_800,
+                               remainingPercent: window.remainingPercent, resetsAt: window.resetsAt,
+                               limitState: QuotaWindow.Limit(rawValue: window.limitState.rawValue) ?? .unknown,
+                               remainingCount: window.remainingCount, totalCount: window.totalCount,
+                               countUnit: "额度单位", notes: boostText(window).map { [$0] } ?? [],
+                               showDuration: false)
+        }
+        let groups = windows.isEmpty ? [] : [
+            QuotaWindowGroup(id: "default", label: nil, layout: .stack, windows: windows),
+        ]
+        return QuotaPayload(notices: notices, windowGroups: groups)
+    }
+}

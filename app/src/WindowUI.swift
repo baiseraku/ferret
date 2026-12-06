@@ -14,36 +14,23 @@ extension AppDelegate {
     }
 
     func buildUI() {
-        let content = AdaptiveView()
-        content.fillColor = Theme.windowBG
-        content.applyColors()
-        content.onAppearanceChange = { [weak content] in
-            guard let root = content else { return }
-            let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let color = dark ? NSColor.white : NSColor.black
-            func walk(_ view: NSView) {
-                if let field = view as? NSTextField, field.isEditable {
-                    field.textColor = color
-                    field.needsDisplay = true
-                }
-                if let text = view as? NSTextView {
-                    text.textColor = color
-                    text.needsDisplay = true
-                }
-                view.subviews.forEach(walk)
-            }
-            walk(root)
+        if #available(macOS 26.0, *) {
+            // 统一工具栏的原生交通灯留白能容纳浮动侧栏的圆角。
+            window.toolbar = NSToolbar(identifier: "Ferret.Window")
+            window.toolbarStyle = .unified
         }
-        window.contentView = content
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = true
+        let content = installWindowMaterial(in: window, material: .underWindowBackground)
         window.contentMinSize = NSSize(width: 780, height: 460)
         window.setContentSize(NSSize(width: 1000, height: 700))
 
         // ---------- 左侧：品牌头 + 服务器列表 + 底部状态卡 ----------
-        let sidebar = AdaptiveView()
-        sidebar.fillColor = Theme.sidebarBG
-        sidebar.applyColors()
-        sidebar.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(sidebar)
+        let floatingSidebar = GlassSurface(radius: GlassRadius.sidebar)
+        content.addSubview(floatingSidebar)
+        let sidebar = floatingSidebar.body
 
         let brandIcon = NSImageView()
         brandIcon.image = FerretIcon.statusBarImage()
@@ -58,12 +45,9 @@ extension AppDelegate {
         brand.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(brand)
 
-        let titleRule = makeHairline()
         let sectionLabel = caption("服务器")
-        for view in [titleRule, sectionLabel] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            sidebar.addSubview(view)
-        }
+        sectionLabel.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(sectionLabel)
 
         serverListStack.orientation = .vertical
         serverListStack.alignment = .leading
@@ -75,10 +59,8 @@ extension AppDelegate {
 
         // 底部状态卡：网络代理遥测 + 「添加服务器」+ 图标化的刷新与设置。
         let proxyCard = AdaptiveView()
-        proxyCard.fillColor = Theme.raisedBG
-        proxyCard.strokeColor = Theme.border
         proxyCard.radius = 10
-        proxyCard.applyColors()
+        proxyCard.fillColor = Theme.raisedBG
         proxyCard.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(proxyCard)
 
@@ -107,17 +89,12 @@ extension AppDelegate {
         proxyRow.alignment = .centerY
         proxyRow.spacing = 6
         let addServer = makeTintButton("添加服务器", symbol: "plus", target: self,
-                                       action: #selector(onAddServer), height: 24)
-        let proxyActions = NSStackView(views: [
-            addServer, NSView(),
-            makeIconButton("arrow.clockwise", tooltip: "刷新本机网络代理",
-                           target: self, action: #selector(onRefreshProxy)),
-            makeIconButton("gearshape", tooltip: "网络代理设置",
-                           target: self, action: #selector(onProxySettings)),
-        ])
-        proxyActions.orientation = .horizontal
-        proxyActions.alignment = .centerY
-        proxyActions.spacing = 2
+                                       action: #selector(onAddServer))
+        let refreshProxy = makeIconButton("arrow.clockwise", tooltip: "刷新本机网络代理",
+                                          target: self, action: #selector(onRefreshProxy))
+        let proxySettings = makeIconButton("gearshape", tooltip: "网络代理设置",
+                                            target: self, action: #selector(onProxySettings))
+        let proxyActions = workspaceHorizontal([addServer, NSView(), refreshProxy, proxySettings], spacing: 5)
         let proxyStack = NSStackView(views: [proxyTitleRow, proxyRow, proxyActions])
         proxyStack.orientation = .vertical
         proxyStack.alignment = .leading
@@ -125,17 +102,7 @@ extension AppDelegate {
         proxyStack.translatesAutoresizingMaskIntoConstraints = false
         proxyCard.addSubview(proxyStack)
 
-        // 侧栏与主区之间只留一条 1 pt 竖向分隔线：宽度固定，高度由上下边贴合决定。
-        let sidebarRule = AdaptiveView()
-        sidebarRule.fillColor = Theme.border
-        sidebarRule.applyColors()
-        sidebarRule.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(sidebarRule)
-
-        // ---------- 右侧：Hero 顶栏 + 工作区 ----------
-        let main = AdaptiveView()
-        main.fillColor = Theme.windowBG
-        main.applyColors()
+        let main = NSView()
         main.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(main)
 
@@ -146,47 +113,36 @@ extension AppDelegate {
 
         headerHost.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         headerHost.textColor = Theme.mutedText
-        headerHost.lineBreakMode = .byTruncatingTail
+        headerHost.lineBreakMode = .byTruncatingMiddle
         headerHost.maximumNumberOfLines = 1
         headerHost.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        headerHostChip.fillColor = Theme.raisedBG
-        headerHostChip.radius = 5
-        headerHostChip.applyColors()
-        pinView(headerHost, in: headerHostChip, horizontal: 6, vertical: 2)
+        pinView(headerHost, in: headerHostChip.body, horizontal: 8, vertical: 3)
 
-        statusPill.radius = 11
-        statusPill.applyColors()
-        statusPill.translatesAutoresizingMaskIntoConstraints = false
-        main.addSubview(statusPill)
         statusDot.radius = 3.5
         statusDot.fillColor = .tertiaryLabelColor
         statusDot.applyColors()
         statusDot.translatesAutoresizingMaskIntoConstraints = false
-        statusPill.addSubview(statusDot)
+        statusPill.body.addSubview(statusDot)
         statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.maximumNumberOfLines = 1
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusPill.addSubview(statusLabel)
+        statusPill.body.addSubview(statusLabel)
 
-        // Hero 第一行：大标题 + 内联 monospace 地址标签 + 状态徽章 + 轻量工具栏。
-        let edit = makeTintButton("编辑", symbol: "pencil", target: self, action: #selector(onEditServer),
-                                  fill: .clear, tooltip: "编辑这台服务器")
-        let refreshSSH = makeTintButton("刷新", symbol: "arrow.clockwise", target: self,
-                                        action: #selector(onRefreshSSH), fill: .clear,
-                                        tooltip: "刷新 SSH 状态与配置预览")
-        let remove = makeTintButton("删除", symbol: "trash", target: self, action: #selector(onRemoveServer),
-                                    fill: .clear, label: Theme.menuRed, tooltip: "从 Ferret 移除这台服务器")
+        let edit = makeIconButton("pencil", tooltip: "编辑这台服务器",
+                                  target: self, action: #selector(onEditServer))
+        let refreshSSH = makeIconButton("arrow.clockwise", tooltip: "刷新 SSH 状态与配置预览",
+                                        target: self, action: #selector(onRefreshSSH))
+        let remove = makeIconButton("trash", tooltip: "从 Ferret 移除这台服务器",
+                                    target: self, action: #selector(onRemoveServer), tint: Theme.menuRed)
         serverActionButtons = [edit, refreshSSH, remove]
-        let heroRow = NSStackView(views: [headerName, headerHostChip, statusPill, NSView()]
-                                  + serverActionButtons.map { $0 as NSView })
+        let tools = glassGroup([glassControl(edit), glassControl(refreshSSH), glassControl(remove)], spacing: 4)
+        let heroRow = NSStackView(views: [headerName, headerHostChip, statusPill, NSView(), tools])
         heroRow.orientation = .horizontal
         heroRow.alignment = .centerY
-        heroRow.spacing = 8
-        heroRow.setCustomSpacing(10, after: headerName)
-        heroRow.setCustomSpacing(10, after: headerHostChip)
-        heroRow.setCustomSpacing(2, after: edit)
-        heroRow.setCustomSpacing(2, after: refreshSSH)
+        heroRow.spacing = 4
+        heroRow.setCustomSpacing(7, after: headerName)
+        heroRow.setCustomSpacing(7, after: headerHostChip)
         heroRow.translatesAutoresizingMaskIntoConstraints = false
         main.addSubview(heroRow)
 
@@ -219,33 +175,22 @@ extension AppDelegate {
         main.addSubview(workspace)
         workspaceView = workspace
 
-        // 侧栏固定 240 pt：低于默认优先级时会被自身内容的 hugging 抢走。
-        let preferredSidebar = sidebar.widthAnchor.constraint(equalToConstant: 240)
-        preferredSidebar.priority = .defaultHigh
+        let trailingInset: CGFloat = -24
         NSLayoutConstraint.activate([
-            sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            sidebar.topAnchor.constraint(equalTo: content.topAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            sidebar.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
-            preferredSidebar,
-            sidebarRule.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            sidebarRule.topAnchor.constraint(equalTo: content.topAnchor),
-            sidebarRule.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            sidebarRule.widthAnchor.constraint(equalToConstant: 1),
-            main.leadingAnchor.constraint(equalTo: sidebarRule.trailingAnchor),
+            floatingSidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 9),
+            floatingSidebar.topAnchor.constraint(equalTo: content.topAnchor, constant: 9),
+            floatingSidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -9),
+            floatingSidebar.widthAnchor.constraint(equalToConstant: 222),
+            main.leadingAnchor.constraint(equalTo: floatingSidebar.trailingAnchor, constant: 9),
             main.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             main.topAnchor.constraint(equalTo: content.topAnchor),
             main.bottomAnchor.constraint(equalTo: content.bottomAnchor),
 
-            // 42 pt：品牌头稳稳落在左上角红黄绿交通灯下方，沉浸式标题栏下零重叠。
-            brand.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 42),
+            brand.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 39),
             brand.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 16),
             brandIcon.widthAnchor.constraint(equalToConstant: 18),
             brandIcon.heightAnchor.constraint(equalToConstant: 18),
-            titleRule.topAnchor.constraint(equalTo: brand.bottomAnchor, constant: 12),
-            titleRule.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 16),
-            titleRule.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -16),
-            sectionLabel.topAnchor.constraint(equalTo: titleRule.bottomAnchor, constant: 12),
+            sectionLabel.topAnchor.constraint(equalTo: brand.bottomAnchor, constant: 20),
             sectionLabel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 16),
             serverScroll.topAnchor.constraint(equalTo: sectionLabel.bottomAnchor, constant: 6),
             serverScroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
@@ -256,9 +201,9 @@ extension AppDelegate {
             serverListStack.trailingAnchor.constraint(equalTo: serverScroll.body.trailingAnchor, constant: -10),
             serverListStack.bottomAnchor.constraint(lessThanOrEqualTo: serverScroll.body.bottomAnchor),
 
-            proxyCard.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
-            proxyCard.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
-            proxyCard.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -14),
+            proxyCard.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 8),
+            proxyCard.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -8),
+            proxyCard.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -8),
             proxyStack.leadingAnchor.constraint(equalTo: proxyCard.leadingAnchor, constant: 10),
             proxyStack.trailingAnchor.constraint(equalTo: proxyCard.trailingAnchor, constant: -10),
             proxyStack.topAnchor.constraint(equalTo: proxyCard.topAnchor, constant: 10),
@@ -271,26 +216,26 @@ extension AppDelegate {
 
             // 26 pt：主区顶栏避开标题栏区，同时不在 780×460 窄窗里浪费垂直空间。
             heroRow.topAnchor.constraint(equalTo: main.topAnchor, constant: 26),
-            heroRow.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 24),
-            heroRow.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -20),
+            heroRow.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 18),
+            heroRow.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: trailingInset),
             statusPill.heightAnchor.constraint(equalToConstant: 22),
-            statusDot.leadingAnchor.constraint(equalTo: statusPill.leadingAnchor, constant: 10),
-            statusDot.centerYAnchor.constraint(equalTo: statusPill.centerYAnchor),
+            statusDot.leadingAnchor.constraint(equalTo: statusPill.body.leadingAnchor, constant: 10),
+            statusDot.centerYAnchor.constraint(equalTo: statusPill.body.centerYAnchor),
             statusDot.widthAnchor.constraint(equalToConstant: 7),
             statusDot.heightAnchor.constraint(equalToConstant: 7),
             statusLabel.leadingAnchor.constraint(equalTo: statusDot.trailingAnchor, constant: 5),
-            statusLabel.trailingAnchor.constraint(equalTo: statusPill.trailingAnchor, constant: -10),
-            statusLabel.centerYAnchor.constraint(equalTo: statusPill.centerYAnchor),
+            statusLabel.trailingAnchor.constraint(equalTo: statusPill.body.trailingAnchor, constant: -10),
+            statusLabel.centerYAnchor.constraint(equalTo: statusPill.body.centerYAnchor),
 
             subRow.topAnchor.constraint(equalTo: heroRow.bottomAnchor, constant: 6),
-            subRow.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 24),
-            subRow.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -24),
+            subRow.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 18),
+            subRow.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: trailingInset),
             mainRule.topAnchor.constraint(equalTo: subRow.bottomAnchor, constant: 12),
-            mainRule.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 24),
-            mainRule.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -24),
+            mainRule.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 18),
+            mainRule.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: trailingInset),
             workspace.topAnchor.constraint(equalTo: mainRule.bottomAnchor, constant: 12),
-            workspace.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 24),
-            workspace.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -24),
+            workspace.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 18),
+            workspace.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: trailingInset),
             workspace.bottomAnchor.constraint(equalTo: main.bottomAnchor, constant: -14),
         ])
     }

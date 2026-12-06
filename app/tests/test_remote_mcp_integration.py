@@ -1,4 +1,4 @@
-"""Verify the public stdio entry points, helpers, and Magpie CLI contract."""
+"""Verify the public stdio entry points and remote workspace helpers."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_remote_mcp import MirrorFixture, REPO
-from remote_mcp import magpie_bridge, remote_commands, remote_helper, remote_ops, ssh_pool
+from remote_mcp import remote_commands, remote_helper, remote_ops, ssh_pool
 
 
 class StdioTests(MirrorFixture):
@@ -126,7 +126,9 @@ class HookTests(MirrorFixture):
                 self.assertEqual(result["permissionDecision"], "deny")
                 self.assertIn("remote_exec", result["permissionDecisionReason"])
         self.assertIsNone(self.hook(mirror, "PreToolUse", "Bash", command="ls -la cache"))
-        self.assertIsNone(self.hook(mirror, "PreToolUse", "Bash", command="# ferret-local-ok\npwd"))
+        for command in ("pwd", "python3 -V"):
+            blocked = self.hook(mirror, "PreToolUse", "Bash", command=f"# ferret-local-ok\n{command}")
+            self.assertEqual(blocked["permissionDecision"], "deny")
         for tool, remote in (("Write", "remote_write"), ("Edit", "remote_edit")):
             decision = self.hook(mirror, "PreToolUse", tool, file_path=str(mirror / "new.txt"))
             self.assertEqual(decision["permissionDecision"], "deny")
@@ -241,99 +243,3 @@ class JobTests(MirrorFixture):
         self.assertEqual(killed["exitCode"], 137)
         self.assertEqual([item.args[1] for item in send_signal.call_args_list if item.args[1]],
                          [remote_commands.signal.SIGTERM, remote_commands.signal.SIGKILL])
-
-
-class MagpieTests(MirrorFixture):
-    def test_global_registration_updates_existing_local_mcp(self):
-        script = REPO / "scripts/remote_mcp/server.py"
-        plugin = REPO / "scripts/remote_plugin"
-        agents = ["antigravity", "codex", "dsh", "zcode"]
-        exists = subprocess.CompletedProcess([], 1, "", "the library already has a server called ferret-remote")
-        okay = subprocess.CompletedProcess([], 0, "", "")
-        plugins = {"plugins": [{"name": "ferret-remote-guard", "agents": agents}]}
-        old = {"command": "/usr/bin/python3", "args": [str(script)], "local": True, "agents": []}
-        for actual in (agents, []):
-            responses = [okay, self.json_response(plugins), exists, self.json_response(old), okay, okay,
-                         self.json_response(dict(old, agents=actual))]
-            with self.subTest(actual=actual), patch.object(magpie_bridge, "_binary", return_value="magpie"), \
-                    patch.object(magpie_bridge.subprocess, "run", side_effect=responses) as run:
-                result = magpie_bridge.magpie_register(script, plugin)
-                self.assertEqual(result["ok"], actual == agents)
-                self.assertEqual([sent.args[0][1:] for sent in run.call_args_list], [
-                    ["library", "plugin", "import", str(plugin)],
-                    ["library", "plugin", "list", "--json"],
-                    ["library", "mcp", "add", "ferret-remote", "/usr/bin/python3", "--local",
-                     "agents=antigravity,codex,dsh,zcode", "--", str(script)],
-                    ["library", "mcp", "show", "ferret-remote"],
-                    ["library", "mcp", "router", "ferret-remote", "direct"],
-                    ["library", "mcp", "agents", "ferret-remote", "antigravity,codex,dsh,zcode"],
-                    ["library", "mcp", "show", "ferret-remote"],
-                ])
-
-    @staticmethod
-    def json_response(value):
-        return subprocess.CompletedProcess([], 0, json.dumps(value), "")
-
-    def test_global_registration_adds_mcp_for_detected_agents(self):
-        script = REPO / "scripts/remote_mcp/server.py"
-        plugin = REPO / "scripts/remote_plugin"
-        okay = subprocess.CompletedProcess([], 0, "", "")
-        for agents in (["codex"], []):
-            plugins = [{"name": "ferret-remote-guard", "agents": agents}]
-            responses = [okay, self.json_response(plugins), okay, okay, self.json_response({"agents": agents})]
-            with self.subTest(agents=agents), patch.object(magpie_bridge, "_binary", return_value="magpie"), \
-                    patch.object(magpie_bridge.subprocess, "run", side_effect=responses) as run:
-                self.assertTrue(magpie_bridge.magpie_register(script, plugin)["ok"])
-                selection = ",".join(agents) or "none"
-                self.assertIn(f"agents={selection}", run.call_args_list[2].args[0])
-
-    def test_registration_attach_and_detach_commands(self):
-        script = REPO / "scripts/remote_mcp/server.py"
-        plugin = REPO / "scripts/remote_plugin"
-        bin_path = "/example/bin/magpie"
-        okay = subprocess.CompletedProcess([], 0, "", "")
-        with patch.object(magpie_bridge, "_binary", return_value=bin_path):
-            with patch.object(magpie_bridge.subprocess, "run", return_value=okay) as run:
-                self.assertTrue(magpie_bridge.magpie_register(script, plugin, "project")["ok"])
-                self.assertEqual([item.args[0] for item in run.call_args_list], [
-                    [bin_path, "library", "plugin", "import", str(plugin), "agents=none"],
-                    [bin_path, "library", "mcp", "add", "ferret-remote", "/usr/bin/python3",
-                     "--local", "agents=none", "--", str(script)],
-                    [bin_path, "library", "mcp", "router", "ferret-remote", "direct"],
-                ])
-            with patch.object(magpie_bridge.subprocess, "run", return_value=okay) as run:
-                self.assertTrue(magpie_bridge.magpie_project_attach(self.state)["ok"])
-                self.assertTrue(magpie_bridge.magpie_project_detach(self.state)["ok"])
-                self.assertEqual([item.args[0] for item in run.call_args_list], [
-                    [bin_path, "library", "project", "add", str(self.state)],
-                    [bin_path, "library", "project", "server", "add", str(self.state), "ferret-remote"],
-                    [bin_path, "library", "project", "plugin", "on", str(self.state), "ferret-remote-guard"],
-                    [bin_path, "library", "project", "rm", str(self.state)],
-                ])
-
-    def test_status_and_unsupported_plugin_removal(self):
-        responses = [
-            self.json_response({"name": "ferret-remote", "agents": ["antigravity", "codex"], "hub": "direct"}),
-            subprocess.CompletedProcess([], 0, '[{"name":"ferret-remote-guard"}]', ""),
-            subprocess.CompletedProcess([], 0, "magpie test", ""),
-            subprocess.CompletedProcess([], 0, "", ""),
-            subprocess.CompletedProcess([], 0, "magpie library plugin list", ""),
-        ]
-        with patch.object(magpie_bridge, "_binary", return_value="magpie"), \
-                patch.object(magpie_bridge.subprocess, "run", side_effect=responses) as run:
-            status = magpie_bridge.magpie_status()
-            self.assertTrue(status["available"] and status["mcpRegistered"] and status["pluginRegistered"])
-            self.assertEqual(status["version"], "magpie test")
-            self.assertEqual(status["mcpAgents"], ["antigravity", "codex"])
-            self.assertEqual(status["mcpHub"], "direct")
-            removed = magpie_bridge.magpie_unregister()
-            self.assertTrue(removed["mcpRemoved"])
-            self.assertIsNone(removed["pluginRemoved"])
-            self.assertIn("no plugin removal", removed["detail"]["plugin"]["detail"])
-        self.assertEqual([command.args[0][1:] for command in run.call_args_list], [
-            ["library", "mcp", "show", "ferret-remote"],
-            ["library", "plugin", "list", "--json"],
-            ["--version"],
-            ["library", "mcp", "rm", "ferret-remote"],
-            ["library", "plugin", "help"],
-        ])

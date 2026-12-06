@@ -2,14 +2,18 @@
 # 编译 Ferret.app（Swift + AppKit，无需 Xcode 工程）
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "${ROOT}/.." && pwd)"
 APP="${ROOT}/build/Ferret.app"
 STAGE="${ROOT}/build/Ferret.staging.$$.app"
-mkdir -p "${ROOT}/build"
+MODULE_CACHE="${REPO}/.cache/swift-module-cache"
+TARGET="$(uname -m)-apple-macos13.0"
+mkdir -p "${ROOT}/build" "${MODULE_CACHE}"
 
 # 干净暂存包：升级后不会残留旧资源。
 rm -rf "${STAGE}"
 mkdir -p "${STAGE}/Contents/MacOS" "${STAGE}/Contents/Resources"
-/usr/bin/swiftc -O "${ROOT}"/src/*.swift -o "${STAGE}/Contents/MacOS/Ferret" \
+/usr/bin/swiftc -O -target "${TARGET}" -warnings-as-errors -module-cache-path "${MODULE_CACHE}" \
+  "${ROOT}"/src/*.swift -o "${STAGE}/Contents/MacOS/Ferret" \
   -framework Cocoa -framework Network
 
 # 图标：没有 assets/AppIcon.icns 时先生成
@@ -23,12 +27,36 @@ cp "${ROOT}/assets/AppIcon.icns" "${STAGE}/Contents/Resources/AppIcon.icns"
 
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
   "${ROOT}/../scripts/remote_mcp/" "${STAGE}/Contents/Resources/remote_mcp/"
-/usr/bin/rsync -a \
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
   "${ROOT}/../scripts/remote_plugin/" "${STAGE}/Contents/Resources/remote_plugin/"
 [ -d "${ROOT}/../scripts/quota" ] || { echo "缺少 scripts/quota，拒绝发布" >&2; exit 1; }
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude 'test_*.py' --exclude 'tests/' \
   "${ROOT}/../scripts/quota/" "${STAGE}/Contents/Resources/quota/"
 [ -f "${STAGE}/Contents/Resources/quota/cli.py" ] || { echo "quota/cli.py 未打包，拒绝发布" >&2; exit 1; }
+mkdir -p "${STAGE}/Contents/Resources/docs"
+cp "${REPO}/docs/AGENT_ADAPTERS.md" "${STAGE}/Contents/Resources/docs/"
+
+AGENTS="${STAGE}/Contents/Resources/remote_mcp/agents"
+for module in __init__ base registry native_components hook_protocol quota_component manager cli config_io antigravity codex dsh minimax zcode legacy_magpie legacy_projections; do
+  [ -f "${AGENTS}/${module}.py" ] || { echo "agents/${module}.py 未打包" >&2; exit 1; }
+done
+for module in __init__ json_config toml_config yaml_config; do
+  [ -f "${AGENTS}/formats/${module}.py" ] || { echo "agents/formats/${module}.py 未打包" >&2; exit 1; }
+done
+[ ! -e "${STAGE}/Contents/Resources/remote_mcp/magpie_bridge.py" ] || { echo "旧 Magpie bridge 资源残留" >&2; exit 1; }
+[ -f "${STAGE}/Contents/Resources/remote_plugin/hooks/hook_protocols.py" ] || { echo "Hook 协议未打包" >&2; exit 1; }
+(
+  cd "${STAGE}/Contents/Resources"
+  /usr/bin/python3 -E -s -B -c '
+import quota.cli
+import remote_mcp.agents.legacy_magpie
+import remote_mcp.workspace_cli
+import remote_plugin.hooks.hook_guard
+from remote_mcp.agents.registry import hook_protocols
+
+assert hook_protocols()
+'
+)
 
 cat > "${STAGE}/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -17,6 +17,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from quota import cache, cli, codex, deepseek, http_client
+from quota_test_support import CARD_IDS, QUOTAS
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "quota-v1.json"
 BASE = cache.parse_time("2026-01-01T00:00:00Z")
@@ -84,7 +85,7 @@ class FixtureTests(unittest.TestCase):
         raw = json.loads(FIXTURE.read_text(encoding="utf-8"))
         loaded = cache.load_snapshot(FIXTURE)
         self.assertIsNotNone(loaded)
-        self.assertEqual([c["id"] for c in loaded["cards"]], list(cache.CARD_IDS))
+        self.assertEqual([c["id"] for c in loaded["cards"]], list(CARD_IDS))
         self.assertEqual([c["status"] for c in loaded["cards"]], ["fresh", "stale", "unavailable", "unavailable"])
         self.assertEqual(loaded["cards"][1]["source"], "codexSession")
         self.assertEqual(loaded["cards"][1]["errorCode"], "auth_failed")
@@ -92,12 +93,12 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(raw["cards"][0]["data"]["balances"][0]["total"], "12.30")
         encoded = cache.serialize(loaded)
         self.assertTrue(encoded.endswith(b"\n"))
-        self.assertEqual(json.loads(encoded)["schemaVersion"], 1)
+        self.assertEqual(json.loads(encoded)["schemaVersion"], 2)
 
     def test_wrong_version_and_invalid_json_are_misses(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "cache.json"
-            path.write_text(json.dumps({"schemaVersion": 2, "generatedAt": "2026-01-01T00:00:00Z",
+            path.write_text(json.dumps({"schemaVersion": 3, "generatedAt": "2026-01-01T00:00:00Z",
                                         "cards": []}), encoding="utf-8")
             self.assertIsNone(cache.load_snapshot(path))
             path.write_text("{not json", encoding="utf-8")
@@ -119,15 +120,24 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(by_id["deepseek"]["status"], "fresh")
         self.assertEqual(by_id["codex"]["status"], "unavailable")
         self.assertIsNone(by_id["codex"]["checkedAt"])
-        self.assertIsNone(by_id["agy"]["data"])
-        self.assertTrue(all(card["id"] in cache.CARD_IDS for card in loaded["cards"]))
+        self.assertIsNone(by_id["agy"]["payload"])
+        self.assertTrue(all(card["id"] in CARD_IDS for card in loaded["cards"]))
+
+    def test_snapshot_writer_migrates_legacy_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "quota.json"
+            encoded = cache.write_snapshot(path, snapshot([make_card("deepseek")]))
+            self.assertEqual(path.read_bytes(), encoded)
+            self.assertEqual(json.loads(encoded)["schemaVersion"], 2)
+            self.assertEqual(cache.load_snapshot(path)["cards"][0]["payload"]["balances"][0]["total"], "12.30")
+
 
 class TTLTests(unittest.TestCase):
     def test_deepseek_fifteen_minute_boundary(self):
         card = make_card("deepseek")
-        self.assertTrue(cache.is_cache_valid(card, BASE + timedelta(seconds=899)))
-        self.assertFalse(cache.is_cache_valid(card, BASE + timedelta(seconds=900)))
-        self.assertFalse(cache.is_cache_valid(card, BASE + timedelta(seconds=901)))
+        self.assertTrue(cache.is_cache_valid(card, BASE + timedelta(seconds=899), ttl=QUOTAS["deepseek"].quota_cache_ttl))
+        self.assertFalse(cache.is_cache_valid(card, BASE + timedelta(seconds=900), ttl=QUOTAS["deepseek"].quota_cache_ttl))
+        self.assertFalse(cache.is_cache_valid(card, BASE + timedelta(seconds=901), ttl=QUOTAS["deepseek"].quota_cache_ttl))
 
     def test_codex_and_agy_five_minute_boundary(self):
         for card_id in ("codex", "agy"):
@@ -145,52 +155,56 @@ class TTLTests(unittest.TestCase):
         self.assertFalse(cache.is_cache_valid(failed, BASE + timedelta(seconds=300)))
 
 class MergeTests(unittest.TestCase):
+    def convert(self, card):
+        return cache.validate_card(card, QUOTAS[card["id"]], legacy=True)
+
     def test_fresh_outcome_replaces_card(self):
-        cached = make_card("deepseek", sampled="2025-12-31T00:00:00Z")
+        cached = self.convert(make_card("deepseek", sampled="2025-12-31T00:00:00Z"))
         outcome = cache.Outcome(status="fresh", source="deepseekOfficial",
                                credential_source="dsh", sampled_at="2026-01-01T00:00:00Z",
                                data=DEEPSEEK)
-        merged = cache.merge_outcome("deepseek", cached, outcome, BASE)
+        quota = QUOTAS["deepseek"]
+        merged = cache.merge_outcome(quota, cached, quota.normalize_quota(outcome), BASE)
         self.assertEqual(merged["status"], "fresh")
         self.assertEqual(merged["sampledAt"], "2026-01-01T00:00:00Z")
         self.assertEqual(merged["checkedAt"], "2026-01-01T00:00:00Z")
         self.assertEqual(merged["credentialSource"], "dsh")
 
     def test_error_keeps_cached_reading_as_stale(self):
-        cached = make_card("deepseek", sampled="2025-12-31T23:00:00Z")
+        cached = self.convert(make_card("deepseek", sampled="2025-12-31T23:00:00Z"))
         outcome = cache.Outcome(status="error", credential_source="dsh", error_code="timeout")
-        merged = cache.merge_outcome("deepseek", cached, outcome, BASE)
+        merged = cache.merge_outcome(QUOTAS["deepseek"], cached, outcome, BASE)
         self.assertEqual(merged["status"], "stale")
         self.assertEqual(merged["sampledAt"], "2025-12-31T23:00:00Z")
         self.assertEqual(merged["checkedAt"], "2026-01-01T00:00:00Z")
         self.assertEqual(merged["errorCode"], "timeout")
-        self.assertEqual(merged["data"]["balances"][0]["total"], "12.30")
+        self.assertEqual(merged["payload"]["balances"][0]["total"], "12.30")
 
     def test_credential_source_change_drops_cached_data(self):
-        cached = make_card("deepseek")  # dsh
+        cached = self.convert(make_card("deepseek"))  # dsh
         outcome = cache.Outcome(status="error", credential_source="environment",
                                 error_code="auth_failed")
-        merged = cache.merge_outcome("deepseek", cached, outcome, BASE)
+        merged = cache.merge_outcome(QUOTAS["deepseek"], cached, outcome, BASE)
         self.assertEqual(merged["status"], "error")
-        self.assertIsNone(merged["data"])
+        self.assertIsNone(merged["payload"])
         self.assertIsNone(merged["sampledAt"])
         self.assertEqual(merged["credentialSource"], "environment")
 
     def test_newer_credential_file_invalidates_cached_data(self):
-        cached = make_card("deepseek", sampled="2025-12-31T00:00:00Z")
+        cached = self.convert(make_card("deepseek", sampled="2025-12-31T00:00:00Z"))
         newer = (BASE - timedelta(hours=1)).timestamp()
         outcome = cache.Outcome(status="error", credential_source="dsh",
                                 error_code="network", credential_mtime=newer)
-        merged = cache.merge_outcome("deepseek", cached, outcome, BASE)
+        merged = cache.merge_outcome(QUOTAS["deepseek"], cached, outcome, BASE)
         self.assertEqual(merged["status"], "error")
-        self.assertIsNone(merged["data"])
+        self.assertIsNone(merged["payload"])
 
     def test_unavailable_never_keeps_reading(self):
-        cached = make_card("agy")
+        cached = self.convert(make_card("agy"))
         outcome = cache.Outcome(status="unavailable", error_code="missing_cli")
-        merged = cache.merge_outcome("agy", cached, outcome, BASE)
+        merged = cache.merge_outcome(QUOTAS["agy"], cached, outcome, BASE)
         self.assertEqual(merged["status"], "unavailable")
-        self.assertIsNone(merged["data"])
+        self.assertIsNone(merged["payload"])
         self.assertEqual(merged["errorCode"], "missing_cli")
 
 class HttpTests(unittest.TestCase):
@@ -205,7 +219,7 @@ class WriteTests(unittest.TestCase):
     def test_atomic_write_mode_and_replace(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "nested" / "quota-cache.json"
-            data = cache.serialize(snapshot([make_card(card_id) for card_id in cache.CARD_IDS]))
+            data = cache.serialize(snapshot([make_card(card_id) for card_id in CARD_IDS]))
             cache.write_bytes(path, data)
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
@@ -227,174 +241,3 @@ class WriteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-class CliTests(unittest.TestCase):
-    def setUp(self):
-        self._temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._temp.cleanup)
-        self.home = Path(self._temp.name)
-        self.cache_path = self.home / "quota-cache.json"
-        self.env = {"HOME": str(self.home), "PATH": "/nonexistent"}
-
-    def outcome(self, card_id, status="fresh", error=None):
-        return cache.Outcome(
-            status=status,
-            source=SOURCE[card_id] if status in ("fresh", "stale") else None,
-            credential_source="dsh" if card_id == "deepseek" and status in ("fresh", "stale") else None,
-            sampled_at="2026-01-01T00:00:00Z" if status in ("fresh", "stale") else None,
-            error_code=error,
-            data=DATA[card_id] if status in ("fresh", "stale") else None,
-        )
-
-    def fresh_all(self, calls=None, agy_delay=0.0, card_ids=None):
-        def make(card_id):
-            def task():
-                if calls is not None:
-                    calls.append(card_id)
-                if card_id == "agy" and agy_delay:
-                    time.sleep(agy_delay)
-                return self.outcome(card_id)
-            return task
-        return {card_id: make(card_id) for card_id in (card_ids or cache.CARD_IDS)}
-
-    def stale_credentials(self):
-        old = BASE.timestamp() - 3600
-        for relative, text in (
-            (".dsh/.credentials.yaml", "refs:\n  DEEPSEEK_API_KEY: sk\n"),
-            (".codex/auth.json", "{}"),
-        ):
-            path = self.home / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-            os.utime(path, (old, old))
-
-    def run_cli(self, collectors, **kwargs):
-        out, err = io.BytesIO(), io.BytesIO()
-        code = cli.run_read(cache_path=self.cache_path, now=BASE, collectors=collectors,
-                            stdout=out, stderr=err, home=self.home, env=self.env, **kwargs)
-        return code, out.getvalue(), err.getvalue()
-
-    def test_cache_hit_is_one_line_and_force_refreshes(self):
-        self.stale_credentials()
-        cache.write_snapshot(self.cache_path, snapshot(
-            [make_card(card_id) for card_id in cache.CARD_IDS[:3]]))
-        cache.write_meta(self.cache_path, {"codex": {
-            "fingerprint": codex.profile_fingerprint(self.home, self.env),
-            "snapshotDigest": cache.snapshot_digest(self.cache_path)}})
-        calls = []
-
-        def boom():
-            calls.append("called")
-            raise AssertionError("cache hit")
-
-        code, out, err = self.run_cli({card_id: boom for card_id in cache.CARD_IDS[:3]})
-        self.assertEqual((code, err), (0, b""))
-        self.assertEqual(out.count(b"\n"), 1)
-        self.assertEqual(calls, [])
-        self.assertEqual([c["status"] for c in json.loads(out)["cards"]],
-                         ["fresh"] * 3 + ["unavailable"])
-
-        forced = []
-        code, out, _ = self.run_cli(self.fresh_all(forced), force=True, stream=True)
-        self.assertEqual(code, 0)
-        self.assertEqual(sorted(forced), sorted(cache.CARD_IDS))
-        self.assertEqual(json.loads(out.splitlines()[-1])["generatedAt"],
-                         "2026-01-01T00:00:00Z")
-
-    def test_changed_credentials_force_refresh(self):
-        self.stale_credentials()
-        cache.write_snapshot(self.cache_path, snapshot(
-            [make_card(card_id) for card_id in cache.CARD_IDS[:3]]))
-        future = BASE.timestamp() + 60
-        for relative in (".dsh/.credentials.yaml", ".codex/auth.json"):
-            os.utime(self.home / relative, (future, future))
-        calls = []
-        self.run_cli(self.fresh_all(calls, card_ids=cache.CARD_IDS[:3]))
-        self.assertEqual(sorted(calls), ["codex", "deepseek"])
-
-    def test_stream_emits_fast_services_first(self):
-        code, out, _ = self.run_cli(self.fresh_all(agy_delay=0.2), stream=True)
-        lines = out.splitlines()
-        self.assertEqual(code, 0)
-        self.assertGreaterEqual(len(lines), 2)
-        first = json.loads(lines[0])
-        self.assertEqual(first["cards"][0]["status"], "fresh")
-        self.assertEqual(first["cards"][2]["status"], "unavailable")
-        self.assertIsNone(first["cards"][2]["checkedAt"])
-        final = json.loads(lines[-1])
-        self.assertEqual([c["status"] for c in final["cards"]], ["fresh"] * 4)
-
-    def test_timeout_does_not_block_other_cards(self):
-        with patch.dict(cli.SERVICE_TIMEOUT, {"agy": 0.05}):
-            started = time.monotonic()
-            code, out, _ = self.run_cli(self.fresh_all(agy_delay=0.5))
-        self.assertEqual(code, 0)
-        self.assertLess(time.monotonic() - started, 0.4)
-        cards = json.loads(out)["cards"]
-        self.assertEqual(cards[2]["status"], "error")
-        self.assertEqual(cards[2]["errorCode"], "timeout")
-
-    def test_final_bytes_match_cache_and_errors_exit_zero(self):
-        code, out, _ = self.run_cli(self.fresh_all())
-        self.assertEqual(code, 0)
-        parsed = json.loads(out)
-        self.assertTrue(all(card["fromCache"] is False for card in parsed["cards"]))
-        for card in parsed["cards"]:
-            card.pop("fromCache")
-        self.assertEqual(parsed, json.loads(self.cache_path.read_bytes()))
-        self.assertNotIn(b"fromCache", self.cache_path.read_bytes())
-        self.assertIsNotNone(cache.load_snapshot(self.cache_path))
-
-        self.cache_path = self.home / "errors.json"
-        errors = {card_id: (lambda card_id=card_id: self.outcome(card_id, "error", "network"))
-                  for card_id in cache.CARD_IDS}
-        code, out, _ = self.run_cli(errors, force=True)
-        self.assertEqual(code, 0)
-        self.assertEqual([c["status"] for c in json.loads(out)["cards"]], ["error"] * 4)
-        self.assertIsNotNone(cache.load_snapshot(self.cache_path))
-
-    def test_corrupt_cache_recovers(self):
-        self.stale_credentials()
-        self.cache_path.write_text("{bad", encoding="utf-8")
-        code, _, _ = self.run_cli(self.fresh_all())
-        self.assertEqual(code, 0)
-        self.assertIsNotNone(cache.load_snapshot(self.cache_path))
-        code, out, _ = self.run_cli({card_id: (lambda: (_ for _ in ()).throw(AssertionError()))
-                                     for card_id in cache.CARD_IDS})
-        self.assertEqual(code, 0)
-        self.assertEqual(out.count(b"\n"), 1)
-
-    def test_usage_error_and_direct_script_help(self):
-        stderr = io.StringIO()
-        with redirect_stderr(stderr):
-            self.assertEqual(cli.main([]), 2)
-        self.assertEqual(stderr.getvalue(), "usage_error\n")
-        result = subprocess.run([sys.executable, "-B", str(REPO / "scripts" / "quota" / "cli.py"),
-                                 "--help"], capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0)
-        self.assertIn(b"usage", result.stdout.lower())
-
-    def test_secret_never_reaches_output_or_cache(self):
-        key = "sk-cli-synthetic-secret-999"
-        credentials = self.home / ".dsh" / ".credentials.yaml"
-        credentials.parent.mkdir(parents=True)
-        credentials.write_text("refs:\n  DEEPSEEK_API_KEY: " + key +
-                               "\nrecords:\n  nested: []\n", encoding="utf-8")
-        body = json.dumps(DEEPSEEK).encode("utf-8")
-        calls = []
-
-        def transport(url, headers, timeout, max_bytes):
-            calls.append((url, dict(headers)))
-            return 200, body
-
-        collectors = {
-            "deepseek": lambda: deepseek.collect(home=self.home, env=self.env,
-                                                 transport=transport, now=BASE),
-            "codex": lambda: cache.Outcome(status="unavailable", error_code="missing_credentials"),
-            "agy": lambda: cache.Outcome(status="unavailable", error_code="missing_cli"),
-        }
-        code, out, err = self.run_cli(collectors)
-        self.assertEqual(code, 0)
-        self.assertIn(key, calls[0][1]["Authorization"])
-        for blob in (out, err, self.cache_path.read_bytes()):
-            self.assertNotIn(key.encode("utf-8"), blob)

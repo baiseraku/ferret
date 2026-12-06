@@ -13,6 +13,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from quota import cache, cli, http_client, minimax, minimax_auth
+from quota_test_support import CARD_IDS
 from minimax_test_support import DEEP, CODEX, AGY, MINI, NOW, STAMP, write_text
 
 NOW_MS = int(NOW.timestamp() * 1000)
@@ -88,7 +89,7 @@ class Base(unittest.TestCase):
 
     def collectors(self, minimax_result=None):
         result = {cid: (lambda cid=cid: self.outcome(cid))
-                  for cid in cache.CARD_IDS if cid != "minimax"}
+                  for cid in CARD_IDS if cid != "minimax"}
         result["minimax"] = minimax_result or (lambda: self.outcome("minimax"))
         return result
 
@@ -201,7 +202,7 @@ class CliTests(Base):
             return PAYLOAD
 
         collectors = {cid: (lambda cid=cid: self.outcome(cid))
-                      for cid in cache.CARD_IDS if cid != "minimax"}
+                      for cid in CARD_IDS if cid != "minimax"}
         with patch.object(minimax.http_client, "get_json", fake):
             code, out, err = self.run_cli(collectors)
         self.assertEqual((code, err), (0, b""))
@@ -227,13 +228,13 @@ class CliTests(Base):
         fail = lambda: self.outcome("minimax", "error", "network")
         code, out, _ = self.run_cli(self.collectors(fail))
         card = json.loads(out)["cards"][3]
-        self.assertEqual((card["status"], card["data"]), ("error", None))
+        self.assertEqual((card["status"], card["payload"]), ("error", None))
 
         self.env["MINIMAX_CODING_API_KEY"] = KEY
         self.env["MINIMAX_REGION"] = "cn"
         code, out, _ = self.run_cli(self.collectors(fail))
         card = json.loads(out)["cards"][3]
-        self.assertEqual((card["status"], card["data"]), ("error", None))
+        self.assertEqual((card["status"], card["payload"]), ("error", None))
         self.assertEqual(cache.load_meta(self.cache_path)["minimax"]["profile"],
                          minimax.profile_digest("cn", KEY))
 
@@ -243,7 +244,7 @@ class CliTests(Base):
         self.run_cli(self.collectors())
         self.write_region("cn", expires=NOW_MS - 1)
         collectors = {cid: (lambda cid=cid: self.outcome(cid))
-                      for cid in cache.CARD_IDS if cid != "minimax"}
+                      for cid in CARD_IDS if cid != "minimax"}
         transport = Fake()
 
         def fail(*args, **kwargs):
@@ -252,7 +253,7 @@ class CliTests(Base):
         with patch.object(minimax.http_client, "get_json", fail):
             code, out, _ = self.run_cli(collectors)
         card = json.loads(out)["cards"][3]
-        self.assertEqual((card["status"], card["errorCode"], card["data"]),
+        self.assertEqual((card["status"], card["errorCode"], card["payload"]),
                          ("error", "auth_failed", None))
         self.assertEqual(transport.calls, [])
 

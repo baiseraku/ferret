@@ -89,8 +89,7 @@ extension AppDelegate {
         statusLabel.stringValue = text
         // 高对比状态徽章：正常绿 / 异常红 / 待查中性，三种底色都配足对比度的文字。
         func paint(_ fill: NSColor, _ dot: NSColor, _ label: NSColor) {
-            statusPill.fillColor = fill
-            statusPill.applyColors()
+            statusPill.body.fillColor = fill
             statusDot.fillColor = dot
             statusDot.applyColors()
             statusLabel.textColor = label

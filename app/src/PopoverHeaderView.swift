@@ -14,6 +14,7 @@ final class PopoverHeaderView: NSView {
         icon.contentTintColor = .labelColor
         icon.translatesAutoresizingMaskIntoConstraints = false
         let wordmark = NSTextField(labelWithString: "Ferret")
+        wordmark.textColor = .labelColor
         wordmark.font = .systemFont(ofSize: 17, weight: .semibold)
         wordmark.setContentCompressionResistancePriority(.required, for: .horizontal)
         let refresh = makeIconButton("arrow.clockwise", tooltip: "刷新 SSH、代理和额度",
@@ -22,7 +23,8 @@ final class PopoverHeaderView: NSView {
                                   target: self, action: #selector(openTapped))
         let quit = makeIconButton("power", tooltip: "退出 Ferret",
                                   target: self, action: #selector(quitTapped), tint: Theme.menuRed)
-        let bar = NSStackView(views: [icon, wordmark, NSView(), refresh, open, quit])
+        let actions = glassGroup([glassControl(refresh), glassControl(open), glassControl(quit)])
+        let bar = NSStackView(views: [icon, wordmark, NSView(), actions])
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.spacing = 2

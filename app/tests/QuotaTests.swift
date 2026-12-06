@@ -87,22 +87,22 @@ func runQuotaTests() {
         let snapshot = try decodeQuota(quotaFullJSON)
         expect(snapshot.schemaVersion == 1 && snapshot.isSupported, "v1 schema")
         expect(snapshot.generatedAt != nil && snapshot.cards.count == 3, "three cards")
-        expect(snapshot.card(.deepseek)?.deepSeek?.balances.count == 2, "multi-currency DeepSeek card")
-        expect(snapshot.card(.deepseek)?.credentialSource == .dsh, "credential source")
-        expect(snapshot.card(.codex)?.source == .codexSession, "codex session source")
-        expect(snapshot.card(.codex)?.codex?.sessionAccountVerified == false, "session account flag")
-        expect(snapshot.card(.codex)?.codex?.windows.first?.remainingPercent == 62, "window percent")
-        expect(snapshot.card(.agy)?.antigravity == nil, "null data decodes")
-        expect(snapshot.card(.agy)?.errorCode == "missing_cli", "error code")
+        expect(snapshot.card("deepseek")?.deepSeek?.balances.count == 2, "multi-currency DeepSeek card")
+        expect(snapshot.card("deepseek")?.credentialSource == "dsh", "credential source")
+        expect(snapshot.card("codex")?.source == "codexSession", "codex session source")
+        expect(snapshot.card("codex")?.codex?.sessionAccountVerified == false, "session account flag")
+        expect(snapshot.card("codex")?.codex?.windows.first?.remainingPercent == 62, "window percent")
+        expect(snapshot.card("agy")?.antigravity == nil, "null data decodes")
+        expect(snapshot.card("agy")?.errorCode == "missing_cli", "error code")
         let missing = try decodeQuota(#"{"schemaVersion":1,"cards":[{"id":"codex"}]}"#)
-        expect(missing.cards.count == 1 && missing.card(.codex)?.status == .unknown, "missing optional status")
-        expect(missing.card(.codex)?.codex == nil, "missing data is nil")
+        expect(missing.cards.count == 1 && missing.card("codex")?.status == .unknown, "missing optional status")
+        expect(missing.card("codex")?.codex == nil, "missing data is nil")
         let future = try decodeQuota(#"{"schemaVersion":9,"cards":[]}"#)
         expect(future.schemaVersion == 9 && !future.isSupported, "unknown schema version")
         let unknown = try decodeQuota(#"""
         {"schemaVersion":1,"cards":[{"id":"deepseek","status":"error","errorCode":"future_code","data":null}]}
         """#)
-        expect(unknown.card(.deepseek)?.errorCode == "future_code", "unknown error code preserved")
+        expect(unknown.card("deepseek")?.errorCode == "future_code", "unknown error code preserved")
         let invalidCard = try decodeQuota(#"{"schemaVersion":1,"cards":[{"id":"future","status":"fresh"},{"id":"agy"}]}"#)
         expect(invalidCard.cards.count == 1, "unknown card id skipped")
     } catch {
@@ -127,10 +127,10 @@ func runQuotaTests() {
     expect(farReset.hasSuffix(" 重置") && !farReset.contains("小时后重置"), "cross-day reset uses date")
     expect(QuotaFormatting.amount(currency: "CNY", raw: "12.30") == "CNY 12.30", "decimal amount")
     expect(QuotaFormatting.amount(currency: "USD", raw: "bad") == "—", "invalid amount")
-    expect(QuotaFormatting.errorText("missing_credentials", card: .deepseek) == "未配置官方 Key", "DeepSeek auth text")
-    expect(QuotaFormatting.errorText("missing_credentials", card: .codex) == "需要 ChatGPT 登录", "Codex auth text")
-    expect(QuotaFormatting.errorText("missing_cli", card: .agy) == "未找到 agy", "AGY missing text")
-    expect(QuotaFormatting.errorText("future", card: .codex) == "读取额度失败", "unknown error text")
+    expect(legacyQuotaError("missing_credentials", id: "deepseek") == "未配置官方 Key", "DeepSeek auth text")
+    expect(legacyQuotaError("missing_credentials", id: "codex") == "需要 ChatGPT 登录", "Codex auth text")
+    expect(legacyQuotaError("missing_cli", id: "agy") == "未找到 agy", "AGY missing text")
+    expect(legacyQuotaError("future", id: "codex") == "读取额度失败", "unknown error text")
 
     // 缓存立即展示、缺失和未知版本降级。
     let queue = DispatchQueue(label: "local.ferret.quota.tests")
@@ -206,7 +206,7 @@ func runQuotaTests() {
         client.onFailure = { _ in failureSemaphore.signal() }
         client.refresh()
         expect(quotaWait(snapshotSemaphore, 5), "real Python process snapshot")
-        expect(received?.card(.deepseek)?.deepSeek?.balances.first?.total == "3.14", "real process data")
+        expect(received?.card("deepseek")?.deepSeek?.balances.first?.total == "3.14", "real process data")
         expect(!quotaWait(failureSemaphore, 0.3), "real process exits cleanly")
     }
 
@@ -220,7 +220,7 @@ func runQuotaTests() {
         var lastTotal = ""
         client.onSnapshot = { snapshot in
             snapshotCount += 1
-            lastTotal = snapshot.card(.deepseek)?.deepSeek?.balances.first?.total ?? ""
+            lastTotal = snapshot.card("deepseek")?.deepSeek?.balances.first?.total ?? ""
             snapshotSemaphore.signal()
         }
         client.refresh()
@@ -284,8 +284,8 @@ func runQuotaTests() {
         controller.isVisible = false
         controller.stopCountdown()
         expect(!controller.isCountdownRunning, "countdown stops when closed")
-        let card = CodexQuotaCardView()
-        card.update(snapshot.card(.codex), now: fixedNow)
+        let card = UnifiedQuotaCardView(id: "codex")
+        card.update(snapshot.card("codex"), now: fixedNow)
         expect(card.displayedStatusText == "会话快照", "codex session badge")
     } else {
         expect(false, "fixture decode for card")

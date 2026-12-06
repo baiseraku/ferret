@@ -30,17 +30,27 @@ func runPopoverLayoutTests() {
     _ = NSApplication.shared
     let now = Date(timeIntervalSince1970: 1_700_000_000)
 
-    // 加载态：三张占位卡 + 上下各 12 pt 不裁剪，初始偏移为 0。
+    func gapAfterTelemetry(_ popover: QuotaPopoverViewController) -> CGFloat {
+        let views = uiDescendants(popover.view)
+        let telemetry = views.first { $0 is ConnectionBarView }!
+        let card = views.first { ($0 as? UnifiedQuotaCardView)?.id == "deepseek" }!
+        return telemetry.convert(telemetry.bounds, to: popover.view).minY
+            - card.convert(card.bounds, to: popover.view).maxY
+    }
+
+    // 加载态完整显示占位卡，初始偏移为 0。
     let loading = QuotaPopoverViewController(now: { now })
     _ = loading.view
+    let placeholders = try! layoutSnapshot(#"{"schemaVersion":2,"cards":[{"id":"deepseek","title":"DeepSeek","status":"unavailable"}]}"#)
+    loading.apply(placeholders)
     loading.testLayout()
     expect(loading.preferredContentSize.width == 350, "350 pt width")
     expect(loading.testViewportHeight >= loading.testDocumentHeight, "loading document fully visible")
-    expect(loading.testDocumentHeight >= 169, "loading document includes 24 pt padding")
+    expect(abs(gapAfterTelemetry(loading) - 12) < 0.5, "loading cards start 12 pt below telemetry")
     expect(loading.testScrollOffset.y == 0, "loading starts at top")
     expect(loading.testConnectionHeight < 60, "connection is compact")
 
-    // 完整数据：常规屏视口约 414，460 pt 屏约 322。
+    // 完整数据：常规和矮屏都保留 12 pt 间距。
     do {
         let snapshot = try layoutSnapshot(fullLayoutJSON)
         let ready = QuotaPopoverViewController(now: { now })
@@ -48,11 +58,13 @@ func runPopoverLayoutTests() {
         ready.apply(snapshot)
         ready.testLayout()
         expect(ready.testConnectionHeight < 60, "ready connection is compact")
-        expect(ready.testViewportHeight >= 400, "ready viewport ~414")
+        expect(ready.testViewportHeight >= 410, "ready viewport stays above 410 pt")
+        expect(abs(gapAfterTelemetry(ready) - 12) < 0.5, "ready cards start 12 pt below telemetry")
         ready.screenHeight = 460
         ready.refreshSize()
         ready.testLayout()
-        expect(ready.testViewportHeight >= 310, "short screen viewport ~322")
+        expect(ready.testViewportHeight >= 320, "short screen viewport stays above 320 pt")
+        expect(abs(gapAfterTelemetry(ready) - 12) < 0.5, "short screen keeps 12 pt spacing at the top")
         expect(ready.preferredContentSize.height < 460, "short screen content capped")
     } catch {
         fatalError("FAIL popover full fixture: \(error)")
@@ -63,12 +75,21 @@ func runPopoverLayoutTests() {
     _ = errorPopover.view
     errorPopover.testLayout()
     let loadingHeight = errorPopover.preferredContentSize.height
-    errorPopover.showError("额度读取没有返回数据")
+    let message = String(repeating: "额度读取没有返回数据。", count: 10)
+    errorPopover.showError(message)
     errorPopover.testLayout()
-    expect(errorPopover.preferredContentSize.height > loadingHeight, "error adds height")
+    expect(errorPopover.preferredContentSize.height >= loadingHeight, "error fits in the panel")
+    let messageLabel = uiDescendants(errorPopover.view).compactMap { $0 as? NSTextField }
+        .first { $0.stringValue == message }!
+    expect(messageLabel.bounds.height > 24, "two-line error retains its height")
+    let telemetry = uiDescendants(errorPopover.view).first { $0 is ConnectionBarView }!
+    let gap = telemetry.convert(telemetry.bounds, to: errorPopover.view).minY
+        - messageLabel.convert(messageLabel.bounds, to: errorPopover.view).maxY
+    expect(abs(gap - 7) < 0.5, "visible error retains spacing below telemetry")
     errorPopover.setLoading()
     errorPopover.testLayout()
     expect(errorPopover.preferredContentSize.height == loadingHeight, "retry drops error height")
+    expect(messageLabel.isHidden, "retry hides the error label")
 
     // 重开归零 vs 打开中刷新保留偏移。
     do {
@@ -107,28 +128,28 @@ func runPopoverLayoutTests() {
         {"schemaVersion":1,"generatedAt":"2026-01-01T00:00:00Z","cards":[{"id":"codex","status":"fresh","source":"codexUsage","sampledAt":"2026-01-01T00:00:00Z","checkedAt":"2026-01-01T00:00:00Z","fromCache":false,"data":{"plan":"plus","sessionAccountVerified":true,"subscriptionExpiresAt":"2026-01-31T00:00:00Z","subscriptionRenewsAt":"2026-02-01T00:00:00Z","subscriptionFromToken":true,"windows":[]}}]}
         """#
         let snapshot = try layoutSnapshot(json)
-        let data = snapshot.card(.codex)?.codex
+        let data = snapshot.card("codex")?.codex
         expect(data?.subscriptionExpiresAt != nil && data?.subscriptionRenewsAt != nil, "subscription dates decode")
         expect(QuotaFormatting.subscriptionText(data!, now: now)?.contains("套餐有效至") == true, "renewal line")
         let sameDayJSON = #"""
         {"schemaVersion":1,"cards":[{"id":"codex","status":"fresh","source":"codexUsage","fromCache":false,"data":{"plan":null,"sessionAccountVerified":true,"subscriptionExpiresAt":"2026-01-31T00:00:00Z","subscriptionRenewsAt":"2026-01-31T12:00:00Z","windows":[]}}]}
         """#
-        let sameDay = try layoutSnapshot(sameDayJSON).card(.codex)?.codex
+        let sameDay = try layoutSnapshot(sameDayJSON).card("codex")?.codex
         expect(QuotaFormatting.subscriptionText(sameDay!, now: now)?.contains("自动续费") == true, "same-day renewal line")
         let tokenJSON = #"""
         {"schemaVersion":1,"cards":[{"id":"codex","status":"fresh","source":"codexUsage","fromCache":false,"data":{"plan":null,"sessionAccountVerified":true,"subscriptionExpiresAt":"2027-01-31T00:00:00Z","subscriptionFromToken":true,"windows":[]}}]}
         """#
-        let token = try layoutSnapshot(tokenJSON).card(.codex)?.codex
+        let token = try layoutSnapshot(tokenJSON).card("codex")?.codex
         expect(QuotaFormatting.subscriptionText(token!, now: now)?.contains("订阅快照有效至") == true, "token snapshot line")
         let badJSON = #"""
         {"schemaVersion":1,"cards":[{"id":"codex","status":"fresh","source":"codexUsage","fromCache":false,"data":{"plan":null,"sessionAccountVerified":true,"subscriptionExpiresAt":"not-a-date","windows":[]}}]}
         """#
         let bad = try? layoutSnapshot(badJSON)
-        expect(bad?.card(.codex) == nil, "invalid subscription date rejects card")
+        expect(bad?.card("codex") == nil, "invalid subscription date rejects card")
         let crossJSON = #"""
         {"schemaVersion":1,"cards":[{"id":"codex","status":"fresh","source":"codexUsage","fromCache":false,"data":{"plan":null,"sessionAccountVerified":true,"subscriptionExpiresAt":"2027-01-31T00:00:00Z","subscriptionRenewsAt":"2027-02-01T00:00:00Z","windows":[]}}]}
         """#
-        let cross = try layoutSnapshot(crossJSON).card(.codex)?.codex
+        let cross = try layoutSnapshot(crossJSON).card("codex")?.codex
         let lines = QuotaFormatting.subscriptionLines(cross!, now: now)
         expect(lines.count == 2, "cross-year dates use two lines")
         let bodyWidth: CGFloat = 302
@@ -148,8 +169,8 @@ func runPopoverLayoutTests() {
           {"id":"g2","label":"周","durationSeconds":604800,"remainingPercent":70,"resetsAt":"2027-12-31T23:59:00Z"}]}]}}]}
         """#
         let snapshot = try layoutSnapshot(json)
-        let card = AntigravityQuotaCardView()
-        card.update(snapshot.card(.agy), now: now)
+        let card = UnifiedQuotaCardView(id: "agy")
+        card.update(snapshot.card("agy"), now: now)
         let cardWidth = QuotaPopoverViewController.popoverWidth - 24
         card.frame.size = NSSize(width: cardWidth, height: 0)
         card.layoutSubtreeIfNeeded()

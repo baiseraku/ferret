@@ -171,26 +171,6 @@ def raise_walk_error(error):
     raise error
 
 
-def shallow_tree(path, max_depth=2, max_entries=120):
-    lines = []
-
-    def visit(parent, depth):
-        for child in sorted(parent.iterdir(), key=lambda name: name.name):
-            if child.name in SKIP_DIRS:
-                continue
-            directory = not child.is_symlink() and child.is_dir()
-            name = child.name.replace("\n", r"\n").replace("\r", r"\r")
-            lines.append("  " * (depth - 1) + name + ("/" if directory else ""))
-            if len(lines) >= max_entries:
-                return True
-            if directory and depth < max_depth and visit(child, depth + 1):
-                return True
-        return False
-
-    limited = visit(path, 1)
-    return {"text": "\n".join(lines) + ("\n" if lines else ""), "truncated": limited}
-
-
 def walk_files(path, *, skip_dirs=(), skip_ferret=False):
     for directory, dirs, files in os.walk(path, onerror=raise_walk_error):
         parent = Path(directory)
@@ -441,7 +421,7 @@ def handle(action, args, stdin):
         args["root"] = root
     handlers = {
         "list_dir": list_dir, "read_file": read_file, "edit_file": edit_file, "search": search,
-        "fs_op": fs_op, "shallow_tree": shallow_tree, "fetch_blob": fetch_blob,
+        "fs_op": fs_op, "fetch_blob": fetch_blob,
     }
     return handlers[action](path, **args)
 

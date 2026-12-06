@@ -84,13 +84,9 @@ extension AppDelegate {
         workspaceCreatingHost = server.probeHost
         let client = workspaceClient
         let existing = config.workspaces?.first { $0.probeHost == server.probeHost && $0.remotePath == path }
-        var args = ["create", "--mirror-root", root, "--server-name=\(server.name)",
-                    "--host=\(server.probeHost)", "--remote-path", path, "--sandbox", sandbox]
-        if config.workspaceMagpieScope == "project",
-           workspaceMagpieStatus?.mcpRegistered == true, workspaceMagpieStatus?.pluginRegistered == true {
-            args.append("--magpie-attach")
-        }
-        let arguments = args
+        let arguments = ["create", "--mirror-root", root, "--server-name=\(server.name)",
+                         "--host=\(server.probeHost)", "--remote-path", path, "--sandbox", sandbox,
+                         "--config", CONFIG_FILE]
         client.perform({
             if let existing, try client.mirrorPathExists(existing.localPath) {
                 throw WorkspaceFailure(message: "该远端目录已有镜像：\(existing.localPath)")
@@ -115,8 +111,9 @@ extension AppDelegate {
                 self.refreshWorkspaceSizes()
                 self.endWorkspaceOperation("已创建镜像 \(mirror.name)", notes: [
                     created.docsError.map { "首次刷新规则失败，可用「刷新规则」重试：\($0)" },
-                    Self.magpieProjectNote(created.magpie),
+                    Self.agentSyncNote(created.agentSync),
                 ])
+                self.refreshWorkspaceAgentStatus()
             case .failure(let error):
                 self.endWorkspaceOperation("创建镜像失败", notes: [error.localizedDescription])
             }
@@ -154,11 +151,14 @@ extension AppDelegate {
 
     @objc func onRefreshWorkspaceDocs(_ sender: NSButton) {
         guard let mirror = configuredWorkspace(sender), beginWorkspaceOperation("正在刷新镜像规则…") else { return }
-        workspaceClient.request(WorkspaceOperationResult.self, ["refresh-docs", "--mirror", mirror.localPath]) { [weak self] result in
+        let arguments = ["refresh-docs", "--mirror", mirror.localPath, "--config", CONFIG_FILE]
+        workspaceClient.request(WorkspaceOperationResult.self, arguments) { [weak self] result in
             switch result {
-            case .success:
+            case .success(let updated):
                 self?.refreshWorkspaceSizes()
-                self?.endWorkspaceOperation("已刷新 \(mirror.name) 的规则")
+                let message = updated.docsError == nil ? "已刷新 \(mirror.name) 的规则" : "刷新规则失败"
+                self?.endWorkspaceOperation(message, notes: [updated.docsError, Self.agentSyncNote(updated.agentSync)])
+                self?.refreshWorkspaceAgentStatus()
             case .failure(let error):
                 self?.endWorkspaceOperation("刷新规则失败", notes: [error.localizedDescription])
             }
@@ -231,15 +231,25 @@ extension AppDelegate {
         }
     }
 
+    private enum WorkspaceDeletion {
+        case mirror(WorkspaceBusyResult, MirrorStats)
+        case recordOnly(String)
+    }
+
     @objc func onDeleteWorkspace(_ sender: NSButton) {
         guard let mirror = configuredWorkspace(sender), window.attachedSheet == nil,
               beginWorkspaceOperation("正在检查镜像占用…") else { return }
         let client = workspaceClient
-        client.perform {
-            guard try client.mirrorPathExists(mirror.localPath) else { return nil as (WorkspaceBusyResult, MirrorStats)? }
-            let use = try client.run(WorkspaceBusyResult.self, ["check-busy", "--mirror", mirror.localPath], timeout: 20)
+        client.perform { () -> WorkspaceDeletion in
+            guard try client.mirrorPathExists(mirror.localPath) else {
+                return .recordOnly("本机镜像目录已缺失。")
+            }
+            let use = try client.run(WorkspaceBusyResult.self, [
+                "check-busy", "--mirror", mirror.localPath, "--config", CONFIG_FILE,
+            ], timeout: 20)
+            if let issue = use.bindingIssue { return .recordOnly(issue.message) }
             let stats = try client.run(MirrorStats.self, ["stats", "--mirror", mirror.localPath])
-            return (use, stats)
+            return stats.exists ? .mirror(use, stats) : .recordOnly("本机镜像目录已缺失。")
         } completion: { [weak self] result in
             guard let self else { return }
             switch result {
@@ -251,65 +261,69 @@ extension AppDelegate {
         }
     }
 
-    private func confirmWorkspaceDeletion(_ mirror: RemoteWorkspace, snapshot: (WorkspaceBusyResult, MirrorStats)?) {
-        let notice = "此操作仅彻底删除本机镜像文件夹及缓存，绝不会删除或修改远端服务器上的任何文件。"
-        let size = WorkspaceSizeFormatting.bytes(snapshot?.1.logicalBytes ?? 0)
+    private func confirmWorkspaceDeletion(_ mirror: RemoteWorkspace, snapshot: WorkspaceDeletion) {
+        guard case .mirror(let busy, let stats) = snapshot else {
+            if case .recordOnly(let reason) = snapshot {
+                let message = "\(reason)\n\n只移除 Ferret 中的镜像记录，保留本机目录及其中的文件。"
+                confirmWorkspaceAction("移除镜像记录", message: message, button: "移除记录") {
+                    self.finishWorkspaceDeletion(mirror, deleted: false, freed: 0)
+                }
+            }
+            return
+        }
+        let size = WorkspaceSizeFormatting.bytes(stats.logicalBytes)
         var lines = [
             "本机路径 \(mirror.localPath)",
             "预计释放 \(size)（含 cache/ 和 .ferret/）",
         ]
-        if let (busy, _) = snapshot {
-            if !busy.processes.isEmpty {
-                let processes = busy.processes.map { "\($0.command)（PID \($0.pid)）" }.joined(separator: "、")
-                lines.append("正在使用镜像的进程：\(processes)。建议先关闭使用该镜像的 Agent 或终端。")
-            }
-            if let detail = busy.detail { lines.append("进程检查提示：\(detail)") }
-        } else {
-            lines.append("本机镜像目录已缺失，将清理配置和 Magpie 项目登记。")
+        if !busy.processes.isEmpty {
+            let processes = busy.processes.map { "\($0.command)（PID \($0.pid)）" }.joined(separator: "、")
+            lines.append("正在使用镜像的进程：\(processes)。建议先关闭使用该镜像的 Agent 或终端。")
         }
-        lines.append(notice)
+        if let detail = busy.detail { lines.append("进程检查提示：\(detail)") }
+        lines.append("此操作会彻底删除本机镜像文件夹及缓存。远端文件将保留。")
         confirmWorkspaceAction("彻底删除镜像", message: lines.joined(separator: "\n\n"), button: "彻底删除") {
-            self.deleteWorkspace(mirror, wasPresent: snapshot != nil)
+            self.deleteWorkspace(mirror)
         }
     }
 
-    private func deleteWorkspace(_ mirror: RemoteWorkspace, wasPresent: Bool) {
+    private func deleteWorkspace(_ mirror: RemoteWorkspace) {
         actionLabel.stringValue = "正在删除镜像…"
         let client = workspaceClient
         client.perform({
             if try client.mirrorPathExists(mirror.localPath) {
-                guard wasPresent else { throw WorkspaceFailure(message: "镜像目录已重新出现，请重新检查后删除。") }
-                let result = try client.run(WorkspaceOperationResult.self,
-                                            ["delete", "--mirror", mirror.localPath, "--magpie-detach"], timeout: 180)
-                return (deleted: true, freed: result.freedBytes ?? 0, note: Self.magpieProjectNote(result.magpie))
+                let result = try client.run(WorkspaceOperationResult.self, [
+                    "delete", "--mirror", mirror.localPath, "--config", CONFIG_FILE,
+                ], timeout: 180)
+                return (deleted: true, freed: result.freedBytes ?? 0)
             }
-            do {
-                let result = try client.updateMagpieProject(mirror.localPath, attach: false)
-                return (false, 0, Self.magpieProjectNote(result))
-            } catch {
-                return (false, 0, "Magpie 项目清理失败：\(error.localizedDescription)")
-            }
+            return (deleted: false, freed: 0)
         }) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let error):
                 self.refreshWorkspaceSizes()
                 self.endWorkspaceOperation("删除镜像失败", notes: [error.localizedDescription])
-            case .success(let (deleted, freed, note)):
-                var candidate = self.config
-                candidate.workspaces?.removeAll { $0.id == mirror.id || $0.localPath == mirror.localPath }
-                if let error = self.persistConfig(candidate) {
-                    self.refreshWorkspaceSizes()
-                    self.endWorkspaceOperation("镜像已删除，但配置保存失败", notes: [error, note])
-                    return
-                }
-                self.reloadWorkspaceList()
-                self.refreshWorkspaceSizes()
-                let message = deleted ? "已彻底删除镜像" : "已清理缺失镜像记录"
-                self.endWorkspaceOperation("\(message) \(mirror.name) · 本机已释放 \(WorkspaceSizeFormatting.bytes(freed))",
-                                           notes: [note])
+            case .success(let (deleted, freed)):
+                self.finishWorkspaceDeletion(mirror, deleted: deleted, freed: freed)
             }
         }
+    }
+
+    private func finishWorkspaceDeletion(_ mirror: RemoteWorkspace, deleted: Bool, freed: Int64) {
+        var candidate = config
+        candidate.workspaces?.removeAll { $0.id == mirror.id && $0.localPath == mirror.localPath }
+        if let error = persistConfig(candidate) {
+            refreshWorkspaceSizes()
+            endWorkspaceOperation(deleted ? "镜像已删除，但配置保存失败" : "移除镜像记录失败", notes: [error])
+            return
+        }
+        reloadWorkspaceList()
+        refreshWorkspaceSizes()
+        let message = deleted ? "已彻底删除镜像 \(mirror.name) · 本机已释放 \(WorkspaceSizeFormatting.bytes(freed))"
+            : "已移除镜像记录 \(mirror.name)"
+        endWorkspaceOperation(message)
+        refreshWorkspaceAgentStatus()
     }
 
     private func configuredWorkspace(_ sender: NSButton) -> RemoteWorkspace? {
@@ -357,8 +371,9 @@ extension AppDelegate {
         actionLabel.toolTip = details.isEmpty ? nil : actionLabel.stringValue
     }
 
-    static func magpieProjectNote(_ result: MagpieOperationResult?) -> String? {
-        guard let result, !result.ok else { return nil }
-        return "Magpie 项目登记操作未完成：\(result.detail.message ?? "请检查 Magpie 状态")"
+    static func agentSyncNote(_ result: AgentLifecycleReply?) -> String? {
+        guard let result, !result.ok || !result.issues.isEmpty else { return nil }
+        let message = "Agent 配置未同步，可打开管理面板重试"
+        return ([message] + result.issues).joined(separator: " · ")
     }
 }

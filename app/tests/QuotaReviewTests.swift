@@ -29,11 +29,11 @@ func runQuotaReviewTests() {
     """#
     do {
         let snapshot = try quotaReviewDecode(cacheJSON, fromCache: true)
-        expect(snapshot.cards.count == 2 && snapshot.card(.deepseek) == nil, "missing required DeepSeek field drops card")
-        let codex = snapshot.card(.codex)
+        expect(snapshot.cards.count == 2 && snapshot.card("deepseek") == nil, "missing required DeepSeek field drops card")
+        let codex = snapshot.card("codex")
         expect(codex?.errorCode == nil && codex?.codex?.plan == nil, "cache drops unknown error/plan")
         expect(codex?.codex?.windows.first?.label == "5 小时", "cache rebuilds window label")
-        expect(snapshot.card(.agy)?.antigravity?.groups.first?.label == "", "cache drops unknown group text")
+        expect(snapshot.card("agy")?.antigravity?.groups.first?.label == "", "cache drops unknown group text")
         expect(codex?.codex?.windows.first?.label?.contains("sk-secret") == false, "cache never echoes raw label")
     } catch {
         fatalError("FAIL quota review cache decode: \(error)")
@@ -48,8 +48,8 @@ func runQuotaReviewTests() {
         var cached: QuotaSnapshot?
         client.onCache = { cached = $0; semaphore.signal() }
         client.loadCache()
-        expect(quotaReviewWait(semaphore) && cached?.card(.codex)?.errorCode == nil
-               && cached?.card(.agy)?.antigravity?.groups.first?.label == "", "cache client applies sanitizer")
+        expect(quotaReviewWait(semaphore) && cached?.card("codex")?.errorCode == nil
+               && cached?.card("agy")?.antigravity?.groups.first?.label == "", "cache client applies sanitizer")
     } catch {
         fatalError("FAIL quota review cache client: \(error)")
     }
@@ -92,7 +92,7 @@ func runQuotaReviewTests() {
         {"schemaVersion":1,"cards":[{"id":"codex","status":"fresh","source":"codexUsage","fromCache":true,"data":{"plan":null,"sessionAccountVerified":true,"subscriptionExpiresAt":"2026-02-03T12:34:56Z","subscriptionRenewsAt":"2026-02-01T00:00:00Z","windows":[]}}]}
         """#
         let good = try quotaReviewDecode(goodJSON, fromCache: true)
-        expect(good.card(.codex)?.codex?.subscriptionExpiresAt != nil, "strict UTC date accepted")
+        expect(good.card("codex")?.codex?.subscriptionExpiresAt != nil, "strict UTC date accepted")
         expect(QuotaCacheSanitizer.strictUTCSeconds("2026-02-03T12:34:56Z") != nil, "strict parser positive")
         let badDates = [
             "2026-02-03T12:34:56Zx",
@@ -106,7 +106,7 @@ func runQuotaReviewTests() {
         for badDate in ["2026-02-03T12:34:56Zx", "2026-02-30T00:00:00Z"] {
             let badJSON = "{\"schemaVersion\":1,\"cards\":[{\"id\":\"codex\",\"status\":\"fresh\",\"source\":\"codexUsage\",\"fromCache\":true,\"data\":{\"plan\":null,\"sessionAccountVerified\":true,\"subscriptionExpiresAt\":\"\(badDate)\",\"windows\":[]}}]}"
             let bad = try? quotaReviewDecode(badJSON, fromCache: true)
-            expect(bad?.card(.codex) == nil, "bad cached subscription date rejects card")
+            expect(bad?.card("codex") == nil, "bad cached subscription date rejects card")
         }
     } catch {
         fatalError("FAIL quota review strict dates: \(error)")
@@ -120,13 +120,13 @@ func runQuotaReviewTests() {
     """#
     do {
         let snapshot = try quotaReviewDecode(liveJSON)
-        let card = snapshot.card(.codex)
-        let view = CodexQuotaCardView()
+        let card = snapshot.card("codex")
+        let view = UnifiedQuotaCardView(id: "codex")
         view.update(card, now: fixedNow)
         expect(view.displayedStatusText == "会话快照", "codex session status shown once")
         expect(view.displayedStatusToolTip?.contains("sk-secret") == false, "tooltip hides raw error code")
         expect(view.displayedStatusToolTip == "实时查询失败：读取额度失败", "unknown code maps to generic text")
-        expect(QuotaFormatting.errorText("sk-secret-error", card: .codex) == "读取额度失败",
+        expect(legacyQuotaError("sk-secret-error", id: "codex") == "读取额度失败",
                "unknown error maps to generic text")
     } catch {
         fatalError("FAIL quota review live decode: \(error)")
@@ -138,9 +138,9 @@ func runQuotaReviewTests() {
         {"schemaVersion":1,"generatedAt":"2026-01-01T00:00:00Z","cards":[{"id":"deepseek","status":"fresh","source":"deepseekOfficial","sampledAt":"2026-01-01T00:00:00Z","checkedAt":"2026-01-01T00:00:00Z","errorCode":null,"data":{"available":false,"balances":[{"currency":"CNY","total":"0.00","toppedUp":"0.00","granted":"0.00"}]}}]}
         """#
         let snapshot = try quotaReviewDecode(json)
-        expect(QuotaFormatting.statusText(snapshot.card(.deepseek)) == "账户不可用", "DeepSeek unavailable text once")
-        let view = DeepSeekQuotaCardView()
-        view.update(snapshot.card(.deepseek), now: fixedNow)
+        expect(QuotaFormatting.statusText(snapshot.card("deepseek")) == "账户不可用", "DeepSeek unavailable text once")
+        let view = UnifiedQuotaCardView(id: "deepseek")
+        view.update(snapshot.card("deepseek"), now: fixedNow)
         expect(view.displayedStatusText == "账户不可用", "DeepSeek header status once")
     } catch {
         fatalError("FAIL quota review DeepSeek unavailable: \(error)")
@@ -157,11 +157,11 @@ func runQuotaReviewTests() {
     do {
         let live = try quotaReviewDecode(sampleJSON)
         let cached = try quotaReviewDecode(sampleJSON, fromCache: true)
-        expect(QuotaFormatting.sampleText(cached.card(.deepseek), now: fixedNow)?.contains("上次读取") == true,
+        expect(QuotaFormatting.sampleText(cached.card("deepseek"), now: fixedNow)?.contains("上次读取") == true,
                "cache reading is last read")
-        expect(QuotaFormatting.sampleText(live.card(.deepseek), now: fixedNow)?.contains("采样于") == true,
+        expect(QuotaFormatting.sampleText(live.card("deepseek"), now: fixedNow)?.contains("采样于") == true,
                "live fresh reading is sampled now")
-        expect(QuotaFormatting.sampleText(live.card(.codex), now: fixedNow)?.contains("上次读取") == true,
+        expect(QuotaFormatting.sampleText(live.card("codex"), now: fixedNow)?.contains("上次读取") == true,
                "codex session always last read")
     } catch {
         fatalError("FAIL quota review sample decode: \(error)")
@@ -202,9 +202,9 @@ func runQuotaReviewTests() {
         let live = StatusBarPopover(quota: client, now: { fixedNow })
         live.testSetLoading()
         live.testApply(partial)
-        expect(live.testStatus(.codex) == "读取中…", "stream placeholder stays loading")
+        expect(live.testStatus("codex") == "读取中…", "stream placeholder stays loading")
         live.testApply(final)
-        expect(live.testStatus(.codex) != "读取中…", "final line leaves loading")
+        expect(live.testStatus("codex") != "读取中…", "final line leaves loading")
         live.testFinishRefreshing()
 
         let cached = try quotaReviewDecode(sampleJSON, fromCache: true)
@@ -212,7 +212,7 @@ func runQuotaReviewTests() {
         cachedPopover.testApplyCache(cached)
         cachedPopover.testSetLoading()
         cachedPopover.testApply(partial)
-        expect(cachedPopover.testStatus(.codex) == "会话快照", "cached card survives placeholder")
+        expect(cachedPopover.testStatus("codex") == "会话快照", "cached card survives placeholder")
         cachedPopover.testFinishRefreshing()
     } catch {
         fatalError("FAIL quota review streaming: \(error)")

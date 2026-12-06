@@ -218,7 +218,7 @@ class CacheTests(Base):
         raw = cache.serialize(self.snapshot(self.valid_data()))
         loaded = cache.load_snapshot_bytes(raw)
         by_id = {card["id"]: card for card in loaded["cards"]}
-        self.assertEqual(by_id["codex"]["data"]["subscriptionExpiresAt"],
+        self.assertEqual(by_id["codex"]["payload"]["subscription"]["expiresAt"],
                          "2026-02-03T12:34:56Z")
         old = self.valid_data()
         for key in ("subscriptionExpiresAt", "subscriptionRenewsAt",
@@ -226,10 +226,7 @@ class CacheTests(Base):
             old.pop(key)
         loaded = cache.load_snapshot_bytes(cache.serialize(self.snapshot(old)))
         by_id = {card["id"]: card for card in loaded["cards"]}
-        data = by_id["codex"]["data"]
-        self.assertIsNone(data["subscriptionExpiresAt"])
-        self.assertIsNone(data["subscriptionRenewsAt"])
-        self.assertIsNone(data["subscriptionFromToken"])
+        self.assertIsNone(by_id["codex"]["payload"]["subscription"])
 
     def test_polluted_values_drop_card(self):
         cases = [
@@ -247,7 +244,7 @@ class CacheTests(Base):
                 loaded = cache.load_snapshot_bytes(cache.serialize(self.snapshot(data)))
                 card = {item["id"]: item for item in loaded["cards"]}["codex"]
                 self.assertEqual(card["status"], "unavailable")
-                self.assertIsNone(card["data"])
+                self.assertIsNone(card["payload"])
 
 
 class LeakTests(Base):
@@ -279,7 +276,7 @@ class LeakTests(Base):
             for blob in blobs:
                 self.assertNotIn(value.encode("utf-8"), blob)
         payload = json.loads(out.getvalue())
-        self.assertEqual(payload["cards"][1]["data"]["subscriptionExpiresAt"],
+        self.assertEqual(payload["cards"][1]["payload"]["subscription"]["expiresAt"],
                          "2026-02-03T12:34:56Z")
 
 

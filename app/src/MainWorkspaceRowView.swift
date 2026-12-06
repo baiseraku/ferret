@@ -2,7 +2,7 @@ import Cocoa
 
 /// 远端镜像卡片行：顶部名称 + 权限微标 + 占用，中间等宽远端路径，底部分组轻按钮。
 /// 主常用操作带底色与文字，次级操作收成纯图标按钮，破坏性删除独立靠右。
-final class MainWorkspaceRowView: AdaptiveView {
+final class MainWorkspaceRowView: GlassPlate {
     private let size = makeLabel("—", size: 13, weight: .semibold, monospaced: true)
     private let cache = makeLabel("", color: Theme.mutedText, monospaced: true)
     private let open: NSButton
@@ -39,13 +39,7 @@ final class MainWorkspaceRowView: AdaptiveView {
                      tooltip: "清理这个镜像的本机缓存")
         delete = icon("trash", #selector(AppDelegate.onDeleteWorkspace(_:)),
                       tooltip: "彻底删除本机镜像（不动远端文件）", tint: Theme.menuRed)
-        super.init(frame: .zero)
-
-        fillColor = Theme.cardBG
-        strokeColor = Theme.border
-        radius = 10
-        applyColors()
-        translatesAutoresizingMaskIntoConstraints = false
+        super.init()
 
         let name = makeLabel(workspace.name, size: 13, weight: .semibold)
         name.toolTip = workspace.localPath

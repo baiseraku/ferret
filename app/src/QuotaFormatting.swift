@@ -11,6 +11,10 @@ enum QuotaFormatting {
 
     static func duration(_ seconds: Int?) -> String {
         guard let seconds, seconds > 0 else { return "—" }
+        if seconds % 2_592_000 == 0 {
+            let value = seconds / 2_592_000
+            return value == 1 ? "月" : "\(value) 个月"
+        }
         if seconds % 604_800 == 0 {
             let value = seconds / 604_800
             return value == 1 ? "周" : "\(value) 周"
@@ -69,36 +73,34 @@ enum QuotaFormatting {
         return formatter.string(from: date)
     }
 
-    static func errorText(_ code: String?, card: QuotaCardID) -> String {
+    static func errorText(_ code: String?) -> String {
         switch code {
-        case "missing_credentials", "unsupported_auth":
-            if card == .minimax { return code == "missing_credentials" ? "未配置官方订阅 Key" : "需要官方订阅 Key" }
-            return card == .codex ? "需要 ChatGPT 登录" : (card == .agy ? "未找到 agy" : "未配置官方 Key")
-        case "non_official_config":
-            return card == .minimax ? "请配置官方订阅地区和 Key" : "未配置官方 Key"
-        case "missing_cli": return card == .agy ? "未找到 agy" : "未找到所需工具"
+        case "missing_credentials": return "未配置凭据"
+        case "unsupported_auth": return "登录方式不受支持"
+        case "non_official_config": return "需要官方配置"
+        case "missing_cli": return "未找到所需工具"
         case "auth_failed": return "凭据验证失败"
         case "timeout": return "读取超时"
         case "network": return "网络暂不可用"
         case "rate_limited": return "查询过于频繁"
         case "upstream", "invalid_response": return "暂时无法读取额度"
-        case "local_read", "runner_failed": return "读取额度失败"
         default: return "读取额度失败"
         }
     }
 
     static func statusText(_ card: QuotaCard?) -> String {
         guard let card else { return "读取中…" }
+        if let text = card.statusText { return text }
         switch card.status {
         case .fresh:
-            if card.id == .deepseek, card.deepSeek?.available == false { return "账户不可用" }
+            if card.payload?.accountAvailable == false { return "账户不可用" }
             return "可用"
         case .stale:
-            return card.source == .codexSession ? "会话快照" : "上次读取"
+            return "上次读取"
         case .error:
-            return errorText(card.errorCode, card: card.id)
+            return card.errorMessage ?? errorText(card.errorCode)
         case .unavailable:
-            return card.errorCode.map { errorText($0, card: card.id) } ?? "不可用"
+            return card.errorMessage ?? card.errorCode.map(errorText) ?? "不可用"
         case .unknown:
             return "读取额度失败"
         }
@@ -108,7 +110,7 @@ enum QuotaFormatting {
         guard let card else { return .tertiaryLabelColor }
         switch card.status {
         case .fresh:
-            if card.id == .deepseek, card.deepSeek?.available == false { return Theme.menuOrange }
+            if card.payload?.accountAvailable == false { return Theme.menuOrange }
             return Theme.accent
         case .stale: return Theme.menuOrange
         case .error: return Theme.bad
@@ -116,7 +118,7 @@ enum QuotaFormatting {
         }
     }
 
-    static func subscriptionLines(_ data: CodexData, now: Date) -> [String] {
+    static func subscriptionLines(_ data: QuotaSubscription, now: Date) -> [String] {
         func dateText(_ date: Date) -> String {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "zh_CN")
@@ -126,33 +128,33 @@ enum QuotaFormatting {
             formatter.dateFormat = sameYear ? "M月d日" : "yyyy年M月d日"
             return formatter.string(from: date)
         }
-        if let renew = data.subscriptionRenewsAt {
-            if let expires = data.subscriptionExpiresAt,
+        if let renew = data.renewsAt {
+            if let expires = data.expiresAt,
                Calendar.current.isDate(expires, inSameDayAs: renew) {
                 return ["套餐有效至 \(dateText(expires))（自动续费）"]
             }
-            if let expires = data.subscriptionExpiresAt {
+            if let expires = data.expiresAt {
                 return ["套餐有效至 \(dateText(expires))", "预计 \(dateText(renew)) 自动续费"]
             }
             return ["套餐有效至 \(dateText(renew)) · 预计续费"]
         }
-        if let expires = data.subscriptionExpiresAt {
-            let prefix = data.subscriptionFromToken == true ? "订阅快照有效至 " : "套餐有效至 "
+        if let expires = data.expiresAt {
+            let prefix = data.fromToken == true ? "订阅快照有效至 " : "套餐有效至 "
             return [prefix + dateText(expires)]
         }
         return []
     }
 
-    static func subscriptionText(_ data: CodexData, now: Date) -> String? {
+    static func subscriptionText(_ data: QuotaSubscription, now: Date) -> String? {
         let lines = subscriptionLines(data, now: now)
         return lines.isEmpty ? nil : lines.joined(separator: " · ")
     }
 
     static func sampleText(_ card: QuotaCard?, now: Date) -> String? {
         guard let card, let sampled = card.sampledAt, let time = timeText(sampled, now: now) else { return nil }
-        if card.source == .codexSession { return "上次读取 \(time)" }
+        if card.sampleStyle == .previous { return "上次读取 \(time)" }
         if card.fromCache == false && card.status == .fresh { return "采样于 \(time)" }
-        if card.source == .minimaxTokenPlan && card.fromCache == true { return "上次读取 \(time)" }
+        if card.sampleStyle == .previousWhenCached && card.fromCache == true { return "上次读取 \(time)" }
         if card.status == .stale { return time }
         return "上次读取 \(time)"
     }

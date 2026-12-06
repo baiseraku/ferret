@@ -77,7 +77,6 @@ extension AppDelegate {
         refreshSSHPreview()
         refreshSSHStatus()
         refreshWorkspaceSizes()
-        onRefreshMagpieStatus()
     }
 
     func showAction(_ message: String, detail: String? = nil) {

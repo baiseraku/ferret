@@ -10,9 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let serverListStack = NSStackView()
     let headerName = NSTextField(labelWithString: "")
     let headerHost = NSTextField(labelWithString: "")
-    let headerHostChip = AdaptiveView()
+    let headerHostChip = GlassSurface(radius: GlassRadius.badge, clear: true)
     let headerSub = NSTextField(labelWithString: "")
-    let statusPill = AdaptiveView()
+    let statusPill = GlassSurface(radius: 11, clear: true)
     let statusDot = AdaptiveView()
     let statusLabel = NSTextField(labelWithString: "检查 SSH…")
     let actionLabel = NSTextField(labelWithString: "")
@@ -40,8 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var workspaceSizeRequest = UUID()
     var workspaceStats: [MirrorStats]?
     var workspaceStatsError: String?
-    var workspaceMagpieRequest = UUID()
-    var workspaceMagpieStatus: MagpieStatus?
+    var workspaceAgentRequest = UUID()
+    var workspaceAgentStatus: AgentStatusReply?
+    var workspaceAgentError: String?
+    var workspaceAgentLoading = false
+    var agentManagementController: AgentManagementController?
     var workspaceBusy = false
     var workspaceCreatingHost: String?
     var remoteDirPicker: RemoteDirPickerController?
@@ -82,11 +85,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         buildUI()
         window.delegate = self
         window.title = "Ferret"
-        // 原生沉浸式标题栏：内容视图铺满整个窗口、标题栏透明且不显示标题，顶部不再有白条；
-        // 标题本身保留，供系统窗口菜单与辅助功能识别。
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
         window.isRestorable = false
         window.center()
         fitOnScreen()
@@ -98,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         refreshSSHPreview()
         refreshSSHStatus()
         refreshWorkspaceSizes()
-        onRefreshMagpieStatus()
+        refreshWorkspaceAgentStatus()
         refreshProxy()
         updateProxyTimer()
 
@@ -131,8 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func persistConfig(_ candidate: AppConfig) -> String? {
         if let error = configLoadError { return "配置不可写：\(error)" }
         do {
-            try writeConfig(candidate)
-            config = candidate
+            config = try saveConfigPreservingAgents(candidate)
             return nil
         } catch {
             return "无法保存配置：\(error.localizedDescription)"

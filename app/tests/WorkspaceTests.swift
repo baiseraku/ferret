@@ -14,6 +14,18 @@ struct WorkspaceTests {
     }
 
     static func main() throws {
+        let arguments = CommandLine.arguments
+        if arguments.count == 3,
+           ["--capture-liquid-glass", "--preview-liquid-glass"].contains(arguments[1]) {
+            do {
+                try LiquidGlassCapture.run(to: URL(fileURLWithPath: arguments[2]),
+                                           offscreen: arguments[1] == "--preview-liquid-glass")
+            } catch {
+                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                exit(1)
+            }
+            return
+        }
         try checkConfiguration()
         checkSSHHelpers()
         try checkResponses()
@@ -23,6 +35,10 @@ struct WorkspaceTests {
         runQuotaReviewTests()
         runServerPruneTests()
         runPopoverLayoutTests()
+        try runUnifiedQuotaTests()
+        try runQuotaPaceTests()
+        try runQuotaScrollTests()
+        try runLiquidGlassTests()
         runMiniMaxQuotaTests()
         print("PASS: \(checks) workspace checks")
     }
@@ -38,7 +54,7 @@ struct WorkspaceTests {
         let empty = loadConfigResult(at: path)
         expect(empty.error == nil && empty.config.servers.isEmpty, "empty servers list is valid modern config")
         expect(empty.config.workspaceMirrorRoot == NSHomeDirectory() + "/FerretWorkspaces", "default mirror root")
-        expect(empty.config.workspaceMagpieScope == "global" && empty.config.proxyMode == nil, "default proxy and scope")
+        expect(empty.config.agentScope == .project && empty.config.proxyMode == nil, "default proxy and scope")
 
         let modern = try decode(AppConfig.self, """
         {"servers":[{"name":"Lab","sshHost":"tunnel","probeHost":"lab",
@@ -89,10 +105,30 @@ struct WorkspaceTests {
 
         var workspaces = AppConfig(servers: [])
         workspaces.mirrorRoot = "~/Mirrors"
-        workspaces.magpieScope = "project"
+        workspaces.agentScope = .global
+        workspaces.agentIntegrations["next-agent"] = AgentIntegration(enabled: true, scope: .project)
         let encoded = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(workspaces))
         expect(encoded.workspaceMirrorRoot == NSHomeDirectory() + "/Mirrors", "explicit mirror root expands tilde")
-        expect(encoded.workspaceMagpieScope == "project", "project scope round trips")
+        expect(encoded.agentScope == .global && encoded.agentIntegrations == workspaces.agentIntegrations,
+               "scope and arbitrary Agent IDs round trip")
+        let legacyScope = try decode(AppConfig.self, #"{"servers":[],"magpieScope":"global"}"#)
+        expect(legacyScope.agentScope == .global && legacyScope.agentIntegrations.isEmpty,
+               "legacy scope preserves preference without enabling any Agent")
+        let migrated = try JSONEncoder().encode(legacyScope)
+        let migratedObject = try JSONSerialization.jsonObject(with: migrated) as? [String: Any]
+        expect(migratedObject?["magpieScope"] == nil && migratedObject?["agentScope"] as? String == "global",
+               "save writes only the new scope key")
+        let preferred = try decode(AppConfig.self, #"{"servers":[],"magpieScope":"global","agentScope":"project"}"#)
+        expect(preferred.agentScope == .project, "new project scope takes precedence")
+        let invalid = try decode(AppConfig.self, #"{"servers":[],"magpieScope":"unknown","agentScope":"unknown"}"#)
+        expect(invalid.agentScope == .project, "invalid scope falls back to project")
+        let agentPath = folder.appendingPathComponent("agent-state.json").path
+        try writeConfig(workspaces, to: agentPath)
+        let merged = try saveConfigPreservingAgents(changed, to: agentPath)
+        expect(merged.servers.map(\.probeHost) == changed.servers.map(\.probeHost) && merged.proxyMode == "tun",
+               "preserve the App's settings edit")
+        expect(merged.agentScope == .global && merged.agentIntegrations == workspaces.agentIntegrations,
+               "ordinary App saves retain the current CLI-owned Agent preferences")
 
         let oldMirror = try decode(RemoteWorkspace.self, """
         {"id":"lab-1","name":"remote-lab","serverName":"Lab","probeHost":"lab",
@@ -161,41 +197,69 @@ struct WorkspaceTests {
         """)
         expect(busy.processes.first?.pid == 123 && busy.processes.first?.command == "zsh", "decode lsof processes")
         expect(busy.detail == "partial scan", "keep partial lsof diagnostics")
-        let status = try decode(MagpieStatus.self, """
-        {"available":true,"binary":"/Applications/magpie.app/Contents/MacOS/magpie",
-         "version":"1.0","mcpRegistered":true,"pluginRegistered":false,"detail":{"plugin":"missing"}}
+        let invalid = try decode(WorkspaceBusyResult.self, """
+        {"processes":[],"bindingIssue":{"code":"INVALID_MIRROR","message":"Missing binding"}}
         """)
-        expect(status.available && status.version == "1.0" && status.mcpRegistered, "decode Magpie version and registration")
-        expect(!status.pluginRegistered && status.detail["plugin"] == "missing", "preserve Magpie status detail")
-        expect(status.mcpAgents == nil && status.mcpRegistrationLabel == "已注册 (direct)", "display legacy Magpie status")
-        let bound = try decode(MagpieStatus.self, """
-        {"available":true,"mcpRegistered":true,"mcpAgents":["antigravity","codex"],"mcpHub":"direct",
-         "pluginRegistered":true,"detail":{}}
-        """)
-        expect(bound.mcpAgents == ["antigravity", "codex"] && bound.mcpHub == "direct", "decode Magpie agents and hub")
-        expect(bound.mcpRegistrationLabel == "已注册 (direct · 2 个 Agent)", "display bound Magpie agent count")
-        let unbound = try decode(MagpieStatus.self, """
-        {"available":true,"mcpRegistered":true,"mcpAgents":[],"mcpHub":"direct",
-         "pluginRegistered":true,"detail":{}}
-        """)
-        expect(unbound.mcpRegistrationLabel == "已注册 (direct · 未绑定 Agent)", "display empty Magpie binding")
-        let unavailable = try decode(MagpieStatus.self, """
-        {"available":false,"binary":null,"version":null,
-         "mcpRegistered":false,"pluginRegistered":false,"detail":{"cli":"not found"}}
-        """)
-        expect(!unavailable.available && unavailable.binary == nil && unavailable.version == nil, "decode missing Magpie CLI")
+        expect(invalid.bindingIssue?.code == "INVALID_MIRROR", "bad bindings offer record-only removal")
+        let agentJSON = """
+        {"schemaVersion":1,"ok":false,"defaultScope":"project","legacyMagpieDetected":true,
+         "agents":[{"id":"next-agent","name":"Next Agent","installed":true,"supportedScopes":["global"],
+           "defaultScope":null,"mcpScope":null,"hookScope":null,"enabled":false,"syncedMirrors":0,
+           "totalMirrors":1,"detail":{"code":"NEEDS_SCOPE","message":"Choose global"},"legacyMagpieDetected":false}],
+         "results":[{"agentId":"next-agent","mirrorPath":null,"outcome":"failed",
+           "detail":{"code":"UNSUPPORTED_SCOPE","message":"Project unsupported"}}],
+         "mirrorIssues":[{"agentId":null,"mirrorPath":"/mirrors/broken","outcome":"skipped",
+           "detail":{"code":"INVALID_MIRROR","message":"Missing binding"}}]}
+        """
+        let status = try WorkspaceClient.decode(AgentStatusReply.self, output: .init(
+            status: 1, stdout: Data(agentJSON.utf8), stderr: Data()))
+        let first = status.agents.first
+        expect(first?.id == "next-agent" && first?.supportedScopes == [.global], "decode unlisted Agent and scopes")
+        expect(first?.preferredScope(integration: nil) == nil,
+               "global only requires an explicit choice with project default")
+        expect(first?.preferredScope(integration: .init(enabled: false, scope: .global)) == .global,
+               "honor the recorded per-Agent scope")
+        expect(status.legacyMagpieDetected && status.issues == ["Project unsupported"], "keep partial Agent status and errors")
+        expect(status.mirrorWarnings == ["/mirrors/broken · Missing binding"], "mirror warnings stay separate from failures")
         let created = try decode(WorkspaceCreateResult.self, """
         {"version":1,"id":"x","name":"remote-lab-data","serverName":"Lab","probeHost":"lab","remotePath":"/data",
          "mirrorPath":"/mirrors/data","cachePath":"/mirrors/data/cache","sandbox":"read-only","createdAt":"today",
-         "docsError":"SSH unavailable","magpie":{"ok":false,"detail":{"mcp":{"ok":false,"detail":"attach failed"}}}}
+         "docsError":"SSH unavailable","agentSync":\(agentJSON)}
         """)
-        expect(created.workspace.localPath == "/mirrors/data" && created.workspace.sandbox == "read-only", "map CLI mirror path to saved config")
-        expect(created.docsError == "SSH unavailable" && created.magpie?.detail.message == "attach failed", "retain nonfatal create errors")
-        let removed = try decode(MagpieOperationResult.self, """
-        {"ok":true,"mcpRemoved":true,"pluginRemoved":null,"detail":{"mcp":{"ok":true,"detail":""},
-         "plugin":{"ok":null,"detail":"unsupported"}}}
+        expect(created.workspace.localPath == "/mirrors/data" && created.workspace.sandbox == "read-only",
+               "map CLI mirror path to saved config")
+        expect(created.docsError == "SSH unavailable" && created.agentSync?.issues == ["Project unsupported"],
+               "retain both nonfatal create results")
+        let detached = try decode(WorkspaceOperationResult.self, """
+        {"mirrorPath":"/mirrors/data","freedBytes":140,"agentDetach":\(agentJSON)}
         """)
-        expect(removed.pluginRemoved == nil && removed.detail.message == "unsupported", "preserve unavailable plugin removal")
+        expect(detached.agentDetach?.schemaVersion == 1 && detached.freedBytes == 140, "decode nested detach report")
+        let lifecycleError = """
+        {"ok":false,"error":{"code":"CONFIG_IO","message":"Unable to access Agent config"}}
+        """
+        let refreshed = try decode(WorkspaceOperationResult.self, """
+        {"mirrorPath":"/mirrors/data","agentSync":\(lifecycleError)}
+        """)
+        expect(refreshed.agentSync?.issues == ["Unable to access Agent config"],
+               "lifecycle errors still decode alongside a successful mirror operation")
+        do {
+            let output = WorkspaceProcess.Output(status: 1, stdout: Data("""
+            {"ok":false,"error":"Detach failed","agentDetach":\(lifecycleError)}
+            """.utf8), stderr: Data())
+            _ = try WorkspaceClient.decode(WorkspaceOperationResult.self, output: output)
+            expect(false, "failed detach should stop deletion")
+        } catch {
+            expect(error.localizedDescription == "Detach failed · Unable to access Agent config",
+                   "show the reason deletion was stopped")
+        }
+        do {
+            let output = WorkspaceProcess.Output(status: 1, stdout: Data(
+                #"{"error":{"code":"BAD_ARGUMENT","message":"Unknown agent"}}"#.utf8), stderr: Data())
+            _ = try WorkspaceClient.decode(AgentStatusReply.self, output: output)
+            expect(false, "invalid Agent command should throw")
+        } catch {
+            expect(error.localizedDescription == "Unknown agent", "use structured Agent CLI error")
+        }
         do {
             _ = try WorkspaceClient.decode(MirrorStats.self, output: .init(
                 status: 1, stdout: Data(#"{"error":"invalid mirror"}"#.utf8), stderr: Data("diagnostic".utf8)))

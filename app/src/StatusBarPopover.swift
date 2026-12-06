@@ -38,14 +38,7 @@ final class StatusBarPopover: NSObject, NSPopoverDelegate {
     func testApplyCache(_ snapshot: QuotaSnapshot) { content.applyCache(snapshot) }
     func testSetLoading() { content.setLoading() }
     func testFinishRefreshing() { content.finishRefreshing() }
-    func testStatus(_ id: QuotaCardID) -> String? {
-        switch id {
-        case .deepseek: return content.testDeepSeekStatus
-        case .codex: return content.testCodexStatus
-        case .agy: return content.testAgyStatus
-        case .minimax: return content.testMiniMaxStatus
-        }
-    }
+    func testStatus(_ id: String) -> String? { content.testStatus(id) }
     func testSimulateOpen() {
         content.isVisible = true
         content.startCountdown()

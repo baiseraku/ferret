@@ -4,7 +4,7 @@ import Cocoa
 
 /// 一体化连接遥测条：左列是对象，右列是状态；右列状态永不被截断。
 /// 内嵌框左右各留 12 pt、图标到文字 6 pt，服务器/地球图标不贴圆角框边线。
-final class ConnectionBarView: AdaptiveView {
+final class ConnectionBarView: GlassPlate {
     let serverLabel = NSTextField(labelWithString: "未配置服务器")
     let sshDot = AdaptiveView()
     let sshLabel = NSTextField(labelWithString: "未配置服务器")
@@ -15,11 +15,7 @@ final class ConnectionBarView: AdaptiveView {
     private let proxyRow = NSStackView()
 
     init() {
-        super.init(frame: .zero)
-        fillColor = Theme.raisedBG
-        radius = 8
-        applyColors()
-        translatesAutoresizingMaskIntoConstraints = false
+        super.init(radius: GlassRadius.telemetry)
         for label in [serverLabel, sshLabel, proxyModeLabel, proxyStatusLabel] {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1

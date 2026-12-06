@@ -7,9 +7,8 @@ private final class WorkspaceListDocument: AdaptiveView {
 /// 工作区页：双列 Bento 概览卡 + 远端镜像卡片列表。
 final class WorkspaceSettingsView: NSView {
     let bento: WorkspaceBentoView
-    var scope: NSPopUpButton { bento.scope }
     let showAll = NSButton(checkboxWithTitle: "显示全部服务器镜像", target: nil, action: nil)
-    private let createMirror: NSButton
+    private let createMirror: TintButton
     private let clearAll: NSButton
     private let list = NSStackView()
     private var rows: [String: MainWorkspaceRowView] = [:]
@@ -18,7 +17,7 @@ final class WorkspaceSettingsView: NSView {
         bento = WorkspaceBentoView(target: target)
         createMirror = makeTintButton("新建远端镜像", symbol: "plus", target: target,
                                       action: #selector(AppDelegate.onNewRemoteWorkspace),
-                                      fill: Theme.primaryFill, label: .white, height: 26,
+                                      label: .white,
                                       tooltip: "从远端目录创建新的本机镜像")
         clearAll = makeTintButton("清空全部缓存", symbol: "eraser", target: target,
                                   action: #selector(AppDelegate.onClearAllWorkspaceCaches),
@@ -31,7 +30,8 @@ final class WorkspaceSettingsView: NSView {
         showAll.font = .systemFont(ofSize: 12)
         let listTitle = makeLabel("远端镜像列表", size: 13, weight: .semibold)
         listTitle.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        let listToolbar = NSStackView(views: [listTitle, NSView(), showAll, clearAll, createMirror])
+        let primary = glassGroup([glassControl(createMirror, tint: Theme.primaryFill)])
+        let listToolbar = NSStackView(views: [listTitle, NSView(), showAll, clearAll, primary])
         listToolbar.orientation = .horizontal
         listToolbar.alignment = .centerY
         listToolbar.spacing = 8
@@ -44,8 +44,6 @@ final class WorkspaceSettingsView: NSView {
         scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let document = WorkspaceListDocument()
-        document.fillColor = Theme.windowBG
-        document.applyColors()
         scroll.documentView = document
         document.translatesAutoresizingMaskIntoConstraints = false
         list.orientation = .vertical
@@ -93,7 +91,6 @@ final class WorkspaceSettingsView: NSView {
 
     func reload(_ workspaces: [RemoteWorkspace], target: AppDelegate) {
         bento.showRoot(target.config.workspaceMirrorRoot)
-        bento.selectScope(target.config.workspaceMagpieScope == "project" ? 1 : 0)
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rows.removeAll()
         for workspace in workspaces {
@@ -118,8 +115,8 @@ final class WorkspaceSettingsView: NSView {
         for (path, row) in rows { row.showStats(byPath[path], failed: error != nil) }
     }
 
-    func showMagpie(_ status: MagpieStatus?, error: String? = nil) {
-        bento.showMagpie(status, error: error)
+    func showAgents(_ status: AgentStatusReply?, error: String? = nil) {
+        bento.showAgents(status, error: error)
     }
 
     func updateControls(_ target: AppDelegate) {

@@ -1,4 +1,4 @@
-"""Snapshot v1 validation, cache timing/merge and atomic persistence."""
+"""Quota snapshot validation, cache timing and atomic persistence."""
 
 import hashlib
 import json
@@ -8,23 +8,13 @@ import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from . import minimax_schema
+from . import model
 
-SCHEMA_VERSION = 1
-CARD_IDS = ("deepseek", "codex", "agy", "minimax")
-TTL_SECONDS = {"deepseek": 900, "codex": 300, "agy": 300, "minimax": 300}
+SCHEMA_VERSION = 2
 STATUSES = ("fresh", "stale", "error", "unavailable")
-SOURCES = {
-    "deepseek": ("deepseekOfficial",),
-    "codex": ("codexUsage", "codexSession"),
-    "agy": ("agyUsage",),
-    "minimax": ("minimaxTokenPlan",),
-}
-CREDENTIAL_SOURCES = ("dsh", "environment", "localConfig", "magpie")
 ERROR_CODES = (
     "missing_credentials", "unsupported_auth", "non_official_config",
     "missing_cli", "auth_failed", "timeout", "network", "rate_limited",
@@ -49,6 +39,8 @@ class Outcome:
     error_code: Optional[str] = None
     data: Optional[dict] = None
     credential_mtime: Optional[float] = None
+    payload: Optional[dict] = None
+    plan: Optional[str] = None
 
 
 def utcnow() -> datetime:
@@ -103,8 +95,12 @@ def duration_label(seconds: Any, fallback: str) -> str:
         return fallback
     if seconds == 18000:
         return "5 小时"
-    if seconds == 604800:
-        return "周"
+    if seconds % 2_592_000 == 0:
+        months = seconds // 2_592_000
+        return "月" if months == 1 else f"{months} 个月"
+    if seconds % 604800 == 0:
+        weeks = seconds // 604800
+        return "周" if weeks == 1 else f"{weeks} 周"
     if seconds % 86400 == 0:
         return "%d 天" % (seconds // 86400)
     if seconds % 3600 == 0:
@@ -140,247 +136,6 @@ def fraction_percent(fraction: Any) -> Optional[float]:
     return int(percent) if percent == int(percent) else percent
 
 
-def empty_card(card_id: str) -> dict:
-    return {
-        "id": card_id,
-        "status": "unavailable",
-        "source": None,
-        "credentialSource": None,
-        "sampledAt": None,
-        "checkedAt": None,
-        "errorCode": None,
-        "data": None,
-    }
-
-
-def _amount(value: Any) -> Optional[str]:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        if isinstance(value, float) and not math.isfinite(value):
-            return None
-        text = str(value)
-    elif isinstance(value, str):
-        text = value.strip()
-    else:
-        return None
-    if not text or len(text) > 64:
-        return None
-    try:
-        amount = Decimal(text)
-    except (InvalidOperation, ValueError):
-        return None
-    if not amount.is_finite():
-        return None
-    return str(amount)
-
-
-def _window(value: Any, fallback: str) -> Optional[dict]:
-    if not isinstance(value, dict):
-        return None
-    window_id = value.get("id")
-    if not isinstance(window_id, str) or WINDOW_ID_RE.match(window_id) is None:
-        return None
-    duration = value.get("durationSeconds")
-    if duration is not None and (isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0):
-        return None
-    weight = _finite(value.get("remainingPercent"))
-    if weight is None or not 0 <= weight <= 100:
-        return None
-    reset = value.get("resetsAt")
-    parsed = parse_time(reset) if reset is not None else None
-    if reset is not None and parsed is None:
-        return None
-    return {
-        "id": window_id,
-        "label": duration_label(duration, fallback),
-        "durationSeconds": duration,
-        "remainingPercent": int(weight) if float(weight) == int(weight) else round(float(weight), 2),
-        "resetsAt": rfc3339(parsed) if parsed is not None else None,
-    }
-
-
-def _group_label(group_id: str, index: int) -> str:
-    if group_id == "gemini" or group_id.startswith("gemini-"):
-        return "Gemini"
-    if group_id == "claude-gpt" or group_id.startswith("claude-gpt-"):
-        return "Claude/GPT"
-    return "模型组 %d" % index
-
-
-def _validate_data(card_id: str, data: Any) -> Optional[dict]:
-    if not isinstance(data, dict):
-        return None
-    if card_id == "deepseek":
-        available = data.get("available")
-        balances = data.get("balances")
-        if not isinstance(available, bool) or not isinstance(balances, list):
-            return None
-        clean = []
-        for item in balances:
-            if not isinstance(item, dict):
-                return None
-            if item.get("currency") not in ("CNY", "USD"):
-                return None
-            values = [_amount(item.get(name)) for name in ("total", "toppedUp", "granted")]
-            if any(value is None for value in values):
-                return None
-            clean.append({
-                "currency": item["currency"],
-                "total": values[0], "toppedUp": values[1], "granted": values[2],
-            })
-        if available and not clean:
-            return None
-        return {"available": available, "balances": clean}
-    if card_id == "codex":
-        plan = data.get("plan")
-        if plan is not None and known_plan(plan) is None:
-            return None
-        windows = data.get("windows")
-        if not isinstance(windows, list) or not windows:
-            return None
-        clean = []
-        for index, window in enumerate(windows, 1):
-            parsed = _window(window, "窗口 %d" % index)
-            if parsed is None:
-                return None
-            clean.append(parsed)
-        verified = data.get("sessionAccountVerified")
-        if verified is not None and not isinstance(verified, bool):
-            return None
-        expires = data.get("subscriptionExpiresAt")
-        renews = data.get("subscriptionRenewsAt")
-        if expires is not None:
-            expires = subscription_time(expires)
-            if expires is None:
-                return None
-        if renews is not None:
-            renews = subscription_time(renews)
-            if renews is None:
-                return None
-        from_token = data.get("subscriptionFromToken")
-        if from_token is not None and type(from_token) is not bool:
-            return None
-        return {"plan": known_plan(plan), "windows": clean,
-                "sessionAccountVerified": verified,
-                "subscriptionExpiresAt": expires,
-                "subscriptionRenewsAt": renews,
-                "subscriptionFromToken": from_token}
-    if card_id == "minimax":
-        return minimax_schema.validate_data(data)
-    if card_id == "agy":
-        groups = data.get("groups")
-        if not isinstance(groups, list) or not groups:
-            return None
-        clean_groups = []
-        for index, group in enumerate(groups, 1):
-            if not isinstance(group, dict):
-                return None
-            group_id = group.get("id")
-            if not isinstance(group_id, str) or WINDOW_ID_RE.match(group_id) is None:
-                return None
-            buckets = group.get("buckets")
-            if not isinstance(buckets, list) or not buckets:
-                return None
-            clean_buckets = []
-            for bucket_index, bucket in enumerate(buckets, 1):
-                parsed = _window(bucket, "窗口 %d" % bucket_index)
-                if parsed is None:
-                    return None
-                clean_buckets.append(parsed)
-            clean_groups.append({"id": group_id, "label": _group_label(group_id, index),
-                                 "buckets": clean_buckets})
-        return {"groups": clean_groups}
-    return None
-
-
-def validate_card(card: Any) -> Optional[dict]:
-    if not isinstance(card, dict):
-        return None
-    card_id = card.get("id")
-    if card_id not in CARD_IDS:
-        return None
-    status = card.get("status")
-    if status not in STATUSES:
-        return None
-    source = card.get("source")
-    if source is not None and source not in SOURCES[card_id]:
-        return None
-    credential = card.get("credentialSource")
-    if credential is not None and (card_id != "deepseek" or credential not in CREDENTIAL_SOURCES):
-        return None
-    error = card.get("errorCode")
-    if error is not None and error not in ERROR_CODES:
-        return None
-    sampled = parse_time(card.get("sampledAt"))
-    if card.get("sampledAt") is not None and sampled is None:
-        return None
-    checked = parse_time(card.get("checkedAt"))
-    if card.get("checkedAt") is not None and checked is None:
-        return None
-    raw_data = card.get("data")
-    if status in ("fresh", "stale"):
-        if raw_data is None or source is None:
-            return None
-    if status in ("error", "unavailable") and raw_data is not None:
-        return None
-    data = _validate_data(card_id, raw_data) if raw_data is not None else None
-    if raw_data is not None and data is None:
-        return None
-    if data is not None and sampled is None:
-        return None
-    return {
-        "id": card_id,
-        "status": status,
-        "source": source,
-        "credentialSource": credential,
-        "sampledAt": rfc3339(sampled) if sampled is not None else None,
-        "checkedAt": rfc3339(checked) if checked is not None else None,
-        "errorCode": error,
-        "data": data,
-    }
-
-
-def validate_snapshot(snapshot: Any) -> Optional[dict]:
-    if not isinstance(snapshot, dict):
-        return None
-    version = snapshot.get("schemaVersion")
-    if type(version) is not int or version != SCHEMA_VERSION:
-        return None
-    generated = parse_time(snapshot.get("generatedAt"))
-    if generated is None:
-        return None
-    cards = snapshot.get("cards")
-    if not isinstance(cards, list):
-        return None
-    valid: Dict[str, dict] = {}
-    for card in cards:
-        clean = validate_card(card)
-        if clean is not None and clean["id"] not in valid:
-            valid[clean["id"]] = clean
-    return {
-        "schemaVersion": SCHEMA_VERSION,
-        "generatedAt": rfc3339(generated),
-        "cards": [valid.get(card_id) or empty_card(card_id) for card_id in CARD_IDS],
-    }
-
-
-def load_snapshot_bytes(raw: bytes) -> Optional[dict]:
-    try:
-        parsed = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
-        return None
-    return validate_snapshot(parsed)
-
-
-def load_snapshot(path: Any) -> Optional[dict]:
-    try:
-        raw = Path(path).expanduser().read_bytes()
-    except OSError:
-        return None
-    return load_snapshot_bytes(raw)
-
-
 def meta_path(path: Any) -> Path:
     target = Path(path).expanduser()
     return target.with_name(target.stem + ".meta.json")
@@ -393,16 +148,10 @@ def load_meta(path: Any) -> Optional[dict]:
         return None
     if not isinstance(data, dict):
         return None
-    codex = data.get("codex")
-    if not isinstance(codex, dict):
-        return None
-    profile = codex.get("fingerprint")
-    digest = codex.get("snapshotDigest")
-    if not isinstance(profile, str) or PROFILE_RE.match(profile) is None:
-        return None
-    if not isinstance(digest, str) or PROFILE_RE.match(digest) is None:
-        return None
-    return data
+    return {key: entry for key, entry in data.items()
+            if model.identifier(key) and isinstance(entry, dict)
+            and isinstance(entry.get("snapshotDigest"), str)
+            and PROFILE_RE.fullmatch(entry["snapshotDigest"])}
 
 
 def digest_bytes(data: bytes) -> str:
@@ -449,7 +198,10 @@ def write_bytes(path: Any, data: bytes) -> None:
 
 
 def write_snapshot(path: Any, snapshot: dict) -> bytes:
-    data = serialize(snapshot)
+    clean = validate_snapshot(snapshot)
+    if clean is None:
+        raise ValueError("invalid quota snapshot")
+    data = serialize(clean)
     write_bytes(path, data)
     return data
 
@@ -459,29 +211,15 @@ def _anchor(card: dict) -> Optional[datetime]:
     return parse_time(card.get(key))
 
 
-def is_cache_valid(card: Any, now: datetime, force: bool = False) -> bool:
+def is_cache_valid(card: Any, now: datetime, force: bool = False, *, ttl: int = 300) -> bool:
     if force or not isinstance(card, dict):
         return False
-    card_id = card.get("id")
-    ttl = TTL_SECONDS.get(card_id)
-    if ttl is None or card.get("status") not in STATUSES:
+    if card.get("status") not in STATUSES:
         return False
     anchor = _anchor(card)
     if anchor is None:
         return False
     return now < anchor + timedelta(seconds=ttl)
-
-
-def _same_credential(card: dict, outcome: Outcome) -> bool:
-    if card["id"] != "deepseek":
-        return True
-    old = card.get("credentialSource")
-    new = outcome.credential_source
-    if new is None:
-        return True
-    if old is None:
-        return False
-    return old == new
 
 
 def _profile_unchanged(card: dict, outcome: Outcome) -> bool:
@@ -494,51 +232,133 @@ def _profile_unchanged(card: dict, outcome: Outcome) -> bool:
     return changed <= sampled
 
 
-def merge_outcome(card_id: str, cached: Optional[dict], outcome: Outcome,
-                  now: datetime) -> dict:
-    checked = rfc3339(now)
-    if outcome.status == "fresh" and outcome.data is not None:
-        return {
-            "id": card_id,
-            "status": "fresh",
-            "source": outcome.source,
-            "credentialSource": outcome.credential_source if card_id == "deepseek" else None,
-            "sampledAt": outcome.sampled_at or checked,
-            "checkedAt": checked,
-            "errorCode": None,
-            "data": outcome.data,
-        }
-    if outcome.status == "stale" and outcome.data is not None:
-        return {
-            "id": card_id,
-            "status": "stale",
-            "source": outcome.source,
-            "credentialSource": outcome.credential_source if card_id == "deepseek" else None,
-            "sampledAt": outcome.sampled_at or checked,
-            "checkedAt": checked,
-            "errorCode": outcome.error_code,
-            "data": outcome.data,
-        }
-    if (outcome.status == "error" and cached is not None
-            and cached.get("data") is not None and cached.get("status") in ("fresh", "stale")
-            and _same_credential(cached, outcome) and _profile_unchanged(cached, outcome)):
-        return {
-            "id": card_id,
-            "status": "stale",
-            "source": cached.get("source"),
-            "credentialSource": cached.get("credentialSource"),
-            "sampledAt": cached.get("sampledAt"),
-            "checkedAt": checked,
-            "errorCode": outcome.error_code or cached.get("errorCode"),
-            "data": cached.get("data"),
-        }
+
+
+def empty_card(adapter):
     return {
-        "id": card_id,
-        "status": outcome.status if outcome.status in ("error", "unavailable") else "error",
-        "source": None,
-        "credentialSource": outcome.credential_source if card_id == "deepseek" else None,
-        "sampledAt": None,
-        "checkedAt": checked,
-        "errorCode": outcome.error_code or ("invalid_response" if outcome.status == "fresh" else None),
-        "data": None,
+        "id": adapter.quota_id, "agentId": adapter.agent.id, "title": adapter.quota_title,
+        "requireLiveVerification": adapter.require_live_verification,
+        "emptyMessage": adapter.empty_message, "status": "unavailable",
+        "source": None, "plan": None, "credentialSource": None, "sampledAt": None,
+        "checkedAt": None, "errorCode": None, "errorMessage": None, "payload": None,
     }
+
+
+def validate_card(card, adapter, *, legacy=False):
+    if not isinstance(card, dict) or card.get("id") != adapter.quota_id:
+        return None
+    status = card.get("status")
+    source = card.get("source")
+    credential = card.get("credentialSource")
+    error = card.get("errorCode")
+    if status not in STATUSES:
+        return None
+    if any(value is not None and model.identifier(value) is None
+           for value in (source, credential, error)):
+        return None
+    if legacy:
+        if (source is not None and source not in adapter.legacy_quota_sources
+                or credential is not None and credential not in adapter.legacy_credential_sources
+                or error is not None and error not in ERROR_CODES):
+            return None
+        raw_data = card.get("data")
+        card = {**card, "payload": None, "plan": None}
+        if raw_data is not None:
+            normalized = adapter.convert_legacy_quota(raw_data, source, error)
+            if normalized is None:
+                return None
+            card = {**card, **normalized}
+    elif card.get("agentId") != adapter.agent.id:
+        return None
+    sampled = parse_time(card.get("sampledAt"))
+    checked = parse_time(card.get("checkedAt"))
+    if any(card.get(key) is not None and value is None
+           for key, value in (("sampledAt", sampled), ("checkedAt", checked))):
+        return None
+    raw = card.get("payload")
+    payload = model.validate_payload(adapter.decorate_payload(raw, source, error)) if raw is not None else None
+    if status in ("fresh", "stale"):
+        if payload is None or sampled is None or source is None:
+            return None
+    elif raw is not None:
+        return None
+    clean = empty_card(adapter)
+    clean.update(status=status, source=source, credentialSource=credential,
+                 plan=model.display_text(card.get("plan")),
+                 sampledAt=rfc3339(sampled) if sampled else None,
+                 checkedAt=rfc3339(checked) if checked else None,
+                 errorCode=error, errorMessage=adapter.error_message(error), payload=payload)
+    clean.update(adapter.quota_presentation(source, error))
+    return clean
+
+
+def quota_adapters(home=None, env=None):
+    from remote_mcp.agents.registry import quota_adapters as registered
+
+    return registered(Path(home) if home is not None else Path.home(), env if env is not None else {})
+
+
+def validate_snapshot(snapshot, adapters=None):
+    if not isinstance(snapshot, dict):
+        return None
+    version = snapshot.get("schemaVersion")
+    generated = parse_time(snapshot.get("generatedAt"))
+    cards = snapshot.get("cards")
+    if type(version) is not int or version not in (1, SCHEMA_VERSION) or generated is None or not isinstance(cards, list):
+        return None
+    if adapters is None:
+        adapters = quota_adapters()
+    valid = {}
+    for card in cards:
+        card_id = card.get("id") if isinstance(card, dict) else None
+        adapter = adapters.get(card_id) if isinstance(card_id, str) else None
+        if adapter is not None and card_id not in valid:
+            clean = validate_card(card, adapter, legacy=version == 1)
+            if clean is not None:
+                valid[card_id] = clean
+    return {
+        "schemaVersion": SCHEMA_VERSION, "generatedAt": rfc3339(generated),
+        "cards": [valid.get(key) or empty_card(adapter) for key, adapter in adapters.items()],
+    }
+
+
+def load_snapshot_bytes(raw, adapters=None):
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return validate_snapshot(parsed, adapters)
+
+
+def load_snapshot(path):
+    try:
+        return load_snapshot_bytes(Path(path).expanduser().read_bytes())
+    except OSError:
+        return None
+
+
+def merge_outcome(adapter, cached, outcome, now):
+    checked = rfc3339(now)
+    card = {**empty_card(adapter), "checkedAt": checked, "errorCode": outcome.error_code,
+            "credentialSource": outcome.credential_source}
+    if outcome.status in ("fresh", "stale"):
+        card.update(status=outcome.status, source=outcome.source, plan=outcome.plan,
+                    sampledAt=outcome.sampled_at or checked, payload=outcome.payload)
+        if outcome.status == "fresh":
+            card["errorCode"] = None
+        clean = validate_card(card, adapter)
+        if clean is not None:
+            return clean
+        outcome = Outcome(status="error", error_code="invalid_response")
+        card["errorCode"] = outcome.error_code
+    if (outcome.status == "error" and cached is not None and cached.get("payload") is not None
+            and (outcome.credential_source is None
+                 or outcome.credential_source == cached.get("credentialSource"))
+            and _profile_unchanged(cached, outcome)):
+        card = {**cached, "status": "stale", "checkedAt": checked,
+                "errorCode": outcome.error_code or cached.get("errorCode")}
+    else:
+        card.update(status=outcome.status if outcome.status in ("error", "unavailable") else "error",
+                    source=None, plan=None, sampledAt=None, payload=None)
+    return validate_card(card, adapter) or {**empty_card(adapter), "status": "error",
+                                           "checkedAt": checked, "errorCode": "runner_failed"}

@@ -1,9 +1,10 @@
 import Cocoa
 
-final class StatusBarController: NSObject {
+final class StatusBarController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let popover: StatusBarPopover
     private let menu = NSMenu()
+    private var menuOpen = false
     private let dockOption = NSMenuItem(title: "随窗口隐藏 Dock 图标", action: #selector(toggleDock), keyEquivalent: "")
     var onShowWindow: (() -> Void)?
     var onToggleDock: (() -> Void)?
@@ -30,6 +31,7 @@ final class StatusBarController: NSObject {
         item.menu = nil
 
         menu.autoenablesItems = false
+        menu.delegate = self
         let refresh = NSMenuItem(title: "刷新代理", action: #selector(refreshProxy), keyEquivalent: "")
         refresh.target = self
         menu.addItem(refresh)
@@ -75,10 +77,21 @@ final class StatusBarController: NSObject {
         let right = event?.type == .rightMouseUp || (event?.modifierFlags.contains(.control) ?? false)
         if right {
             popover.close()
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+            // 挂到 item.menu 再触发点击，让系统按菜单栏原生锚点定位与屏幕边界约束弹出，
+            // 避免 menu.popUp(at:in:) 在不同坐标系或屏边偏移；关闭后立即清空，恢复左键弹窗。
+            item.menu = menu
+            button.performClick(nil)
+            if !menuOpen { item.menu = nil }
         } else {
             popover.toggle(relativeTo: button)
         }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
+        item.menu = nil
     }
 
     @objc private func refreshProxy() {

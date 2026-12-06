@@ -10,12 +10,15 @@ import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import stat
 from urllib.parse import unquote, urlsplit
 
 
 MIRROR_ROOT = Path.home() / "FerretWorkspaces"
 SANDBOX_MODES = ("read-only", "workspace-write", "full-access")
 WRITE_OPERATIONS = {"write", "fs_op"}
+BINDING_NAMES = ("binding.json", "meta.json")
+BINDING_FIELDS = ("id", "name", "serverName", "probeHost", "remotePath", "sandbox", "createdAt")
 
 
 class NotRemoteMirrorError(ValueError):
@@ -106,14 +109,22 @@ def load_binding(mirror_dir):
         path = path.resolve()
         if any(ord(char) < 32 for char in str(path)):
             raise NotRemoteMirrorError(error)
-        control = path / ".ferret"
-        meta = control / "meta.json"
-        if control.is_symlink() or meta.is_symlink() or not meta.is_file():
-            raise NotRemoteMirrorError(error)
-        data = json.loads(meta.read_text(encoding="utf-8"))
+        fd = os.open(path / ".ferret", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            candidates = [_read_binding_file(fd, name) for name in BINDING_NAMES]
+        finally:
+            os.close(fd)
+        current, legacy = candidates
+        if current is not None and legacy is not None and any(
+            current.get(key) != legacy.get(key) for key in ("version", *BINDING_FIELDS)
+        ):
+            raise ValueError("Ferret mirror binding files disagree")
+        data = current if current is not None else legacy
+        if not isinstance(data, dict):
+            raise ValueError("Expected a Ferret mirror binding")
         if type(data["version"]) is not int or data["version"] != 1:
             raise ValueError("Unsupported metadata version")
-        for key in ("id", "name", "serverName", "probeHost", "remotePath", "sandbox", "createdAt"):
+        for key in BINDING_FIELDS:
             if not isinstance(data[key], str) or not data[key]:
                 raise ValueError(f"Invalid metadata field {key}")
         if (data["sandbox"] not in SANDBOX_MODES
@@ -128,14 +139,29 @@ def load_binding(mirror_dir):
         raise NotRemoteMirrorError(error) from exc
 
 
+def _read_binding_file(directory_fd, name):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+            raise ValueError("Invalid Ferret binding file")
+        data = json.loads(file.read(64 * 1024 + 1))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid Ferret binding data")
+        return data
+
+
 def find_mirror(start_dir):
     try:
         current = Path(start_dir).expanduser().resolve()
     except (OSError, ValueError, RuntimeError) as exc:
         raise NotRemoteMirrorError(f"Cannot resolve local directory {start_dir!r} to a Ferret mirror") from exc
     for _ in range(13):
-        meta = current / ".ferret" / "meta.json"
-        if os.path.lexists(meta):
+        control = current / ".ferret"
+        if control.is_symlink() or any(os.path.lexists(control / name) for name in BINDING_NAMES):
             return load_binding(current)
         if current.parent == current:
             break

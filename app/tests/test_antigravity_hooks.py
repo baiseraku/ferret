@@ -1,4 +1,4 @@
-"""Antigravity config generation and hook process protocol."""
+"""Antigravity Hook process protocol and mirror policy."""
 
 from contextlib import redirect_stdout
 from io import StringIO
@@ -25,21 +25,7 @@ class HookConfigTests(MirrorFixture):
             status = workspace_cli.main(list(map(str, args)))
         return status, json.loads(output.getvalue())
 
-    def assert_config(self, path, script, extra=None):
-        command = {"type": "command",
-                   "command": f"/usr/bin/python3 {shlex.quote(str(script))} --client antigravity",
-                   "timeout": 10}
-        self.assertEqual(json.loads(path.read_text()), {
-            **(extra or {}),
-            GROUP: {
-                "SessionStart": [command],
-                "PreToolUse": [{"matcher": "run_command|write_file|edit_file", "hooks": [command]}],
-            },
-        })
-
-    def test_create_and_refresh_write_native_hooks(self):
-        installed = Path("/Applications/Ferret.app/Contents/Resources/remote_plugin/hooks/hook_guard.py")
-        script = installed if installed.is_file() else HOOK
+    def test_create_and_refresh_leave_unconfigured_hooks_alone(self):
         with patch.object(mirror_docs, "refresh_docs", side_effect=OSError("offline")):
             status, result = self.workspace_cli("create", "--mirror-root", self.root, "--server-name",
                                                 "Research", "--host", "probe", "--remote-path", self.remote)
@@ -47,42 +33,21 @@ class HookConfigTests(MirrorFixture):
         self.assertEqual(result.get("docsError"), "offline")
         mirror = Path(result["mirrorPath"])
         path = mirror / ".agents" / "hooks.json"
-        self.assert_config(path, script)
-        path.unlink()
-        path.parent.rmdir()
+        self.assertFalse(path.exists())
 
         status, result = self.workspace_cli("refresh-docs", "--mirror", mirror)
         self.assertEqual(status, 0, result)
-        self.assert_config(path, script)
+        self.assertFalse(path.exists())
 
-    def test_refresh_preserves_other_hooks_and_quotes_script_path(self):
+    def test_document_refresh_does_not_modify_existing_hooks(self):
         workspace = self.create()
         path = workspace.mirror_dir / ".agents" / "hooks.json"
+        path.parent.mkdir()
         extra = {"other": {"SessionStart": [{"type": "command", "command": "true", "timeout": 2}]}}
-        path.write_text(json.dumps({**extra, GROUP: {"obsolete": True}}))
-        script = self.state / "Ferret's copy" / "hook_guard.py"
-        with patch.object(mirror_docs, "hook_guard_script_path", return_value=script):
-            mirror_docs.refresh_docs(workspace)
-        self.assert_config(path, script, extra)
-        command = json.loads(path.read_text())[GROUP]["SessionStart"][0]["command"]
-        self.assertEqual(shlex.split(command), ["/usr/bin/python3", str(script), "--client", "antigravity"])
-
-    def test_refresh_rejects_symlinked_config_and_directory(self):
-        workspace = self.create()
-        agents = workspace.mirror_dir / ".agents"
-        path = agents / "hooks.json"
-        outside = self.state / "hooks.json"
-        outside.write_text("{}")
-        path.unlink()
-        path.symlink_to(outside)
-        with self.assertRaisesRegex(ValueError, "symlink"):
-            mirror_docs.refresh_docs(workspace)
-        path.unlink()
-        agents.rmdir()
-        agents.symlink_to(self.state, target_is_directory=True)
-        with self.assertRaisesRegex(ValueError, "real mirror directory"):
-            mirror_docs.refresh_docs(workspace)
-        self.assertEqual(outside.read_text(), "{}")
+        current = json.dumps({**extra, GROUP: {"obsolete": True}})
+        path.write_text(current)
+        mirror_docs.refresh_docs(workspace)
+        self.assertEqual(path.read_text(), current)
 
 
 class HookProtocolTests(MirrorFixture):
@@ -110,25 +75,30 @@ class HookProtocolTests(MirrorFixture):
     def test_session_start_uses_payload_workspace(self):
         workspace = self.create()
         mirror = workspace.mirror_dir
+        process_dir = mirror / ".agents"
+        process_dir.mkdir()
         for fields in ({"cwd": str(mirror), "workspacePaths": [str(self.state)]},
-                       {"cwd": "", "workspacePaths": [str(mirror)]}, {"workspacePaths": []}):
-            result = self.hook(mirror / ".agents", "SessionStart", client=True, **fields)
+                       {"cwd": "", "workspacePaths": [str(mirror)]}):
+            result = self.hook(process_dir, "SessionStart", client=True, **fields)
             message = result["injectSteps"][0]["systemMessage"]["systemMessage"]
             for expected in (f"probe:{self.remote}", workspace.sandbox,
                              f'workspace="{mirror}"', str(workspace.cache_dir), "acp-mcp-call",
                              "remote_cache_pull", "localPaths", "localPath",
                              "remote_write", "remote_edit"):
                 self.assertIn(expected, message)
-        self.assertEqual(self.hook(mirror / ".agents", "SessionStart", cwd=str(self.state),
+        self.assertEqual(self.hook(process_dir, "SessionStart", client=True, workspacePaths=[]), {})
+        self.assertEqual(self.hook(process_dir, "SessionStart", cwd=str(self.state),
                                    workspacePaths=[str(mirror)]), {})
 
     def test_run_command_uses_agent_cwd_and_cache_policy(self):
         workspace = self.create()
         mirror = workspace.mirror_dir
+        (mirror / ".agents").mkdir()
         for key, command, expected in (
             ("CommandLine", "pytest", "deny"), ("CommandLine", "ls ..", "deny"),
             ("CommandLine", "ls cache", "allow"), ("command", "ls cache", "allow"),
-            ("CommandLine", "# ferret-local-ok\npwd", "allow"),
+            ("CommandLine", "# ferret-local-ok\npwd", "deny"),
+            ("CommandLine", "# ferret-local-ok\npython3 -V", "deny"),
         ):
             with self.subTest(command=command, key=key):
                 result = self.hook(mirror / ".agents", "PreToolUse", workspacePaths=[str(mirror)],
@@ -143,7 +113,7 @@ class HookProtocolTests(MirrorFixture):
 
     def assert_command_policy(self, mirror, command, allowed):
         with self.subTest(command=command, client="antigravity"):
-            result = self.hook(mirror, "PreToolUse", client=True,
+            result = self.hook(mirror, "PreToolUse", client=True, cwd=str(mirror),
                                tool=("run_command", {"CommandLine": command}))
             if allowed:
                 self.assertEqual(result, {"decision": "allow"})
@@ -195,7 +165,7 @@ class HookProtocolTests(MirrorFixture):
         for workdir, command, decision in ((cache, "rm -f missing", "allow"),
                                           (self.state, "rm -f cache/missing", "deny")):
             with self.subTest(workdir=workdir):
-                result = self.hook(mirror, "PreToolUse", client=True,
+                result = self.hook(mirror, "PreToolUse", client=True, cwd=str(mirror),
                                    tool=("run_command", {"CommandLine": command, "Cwd": str(workdir)}))
                 self.assertEqual(result["decision"], decision)
 
@@ -259,6 +229,7 @@ class HookProtocolTests(MirrorFixture):
     def test_write_and_edit_protect_lexical_and_resolved_mirror_paths(self):
         workspace = self.create()
         mirror = workspace.mirror_dir
+        (mirror / ".agents").mkdir()
         cache = workspace.cache_dir
         (cache / "outside").symlink_to(self.state, target_is_directory=True)
         alias = self.state / "mirror-alias"

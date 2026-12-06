@@ -8,6 +8,12 @@ final class QuotaPopoverViewController: NSViewController {
     /// 面板宽度：320–350 pt 区间内的 350 pt，四张卡的正文宽度 302 pt，
     /// Antigravity 双列每列 147 pt，最长跨年重置时间（实测 126 pt）完整不截断。
     static let popoverWidth: CGFloat = 350
+    private enum Layout {
+        static let outerInset: CGFloat = 8
+        static let sectionSpacing: CGFloat = 7
+        static let cardsTop: CGFloat = 5
+    }
+
     private let header = PopoverHeaderView()
     private let connectionBar = ConnectionBarView()
     private var serverLabel: NSTextField { connectionBar.serverLabel }
@@ -17,29 +23,24 @@ final class QuotaPopoverViewController: NSViewController {
     private var proxyModeLabel: NSTextField { connectionBar.proxyModeLabel }
     private var proxyStatusLabel: NSTextField { connectionBar.proxyStatusLabel }
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private let scroll = NSScrollView()
+    private let viewport = QuotaScrollViewport()
+    private var scroll: QuotaScrollView { viewport.scroll }
     private let document = QuotaCardsDocument()
     private let cardsStack = NSStackView()
-    private let deepSeekCard = DeepSeekQuotaCardView()
-    private let codexCard = CodexQuotaCardView()
-    private let antigravityCard = AntigravityQuotaCardView()
-    private let minimaxCard = MiniMaxQuotaCardView()
+    private(set) var cards: [QuotaCardView] = []
     private var errorHeight: NSLayoutConstraint!
+    private var errorSpacing: NSLayoutConstraint!
     private var snapshot: QuotaSnapshot?
-    private var loadFailed = false
     private var isRefreshing = true
     private var fallbackSnapshot: QuotaSnapshot?
     private var hasLiveSnapshot = false
-    private var minimaxTrusted = false
+    private var verifiedCards = Set<String>()
     var screenHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 700
     private let now: () -> Date
     private var countdown: Timer?
     var isVisible = false
     var isCountdownRunning: Bool { countdown != nil }
-    var testDeepSeekStatus: String { deepSeekCard.displayedStatusText }
-    var testCodexStatus: String { codexCard.displayedStatusText }
-    var testAgyStatus: String { antigravityCard.displayedStatusText }
-    var testMiniMaxStatus: String { minimaxCard.displayedStatusText }
+    func testStatus(_ id: String) -> String? { cards.first { $0.id == id }?.displayedStatusText }
 
     var onRefresh: (() -> Void)?
     var onShowWindow: (() -> Void)?
@@ -55,9 +56,8 @@ final class QuotaPopoverViewController: NSViewController {
 
     override func loadView() {
         let width = Self.popoverWidth
+        let cardInset = QuotaScrollView.cardInset
         let root = AdaptiveView(frame: NSRect(x: 0, y: 0, width: width, height: 320))
-        root.fillColor = Theme.windowBG
-        root.applyColors()
         root.widthAnchor.constraint(equalToConstant: width).isActive = true
         view = root
 
@@ -75,49 +75,44 @@ final class QuotaPopoverViewController: NSViewController {
         errorLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(errorLabel)
         errorHeight = errorLabel.heightAnchor.constraint(equalToConstant: 0)
+        errorSpacing = errorLabel.topAnchor.constraint(equalTo: connectionBar.bottomAnchor)
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
-        scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
-        root.addSubview(scroll)
+        root.addSubview(viewport)
         document.translatesAutoresizingMaskIntoConstraints = false
-        document.fillColor = Theme.windowBG
         cardsStack.orientation = .vertical
         cardsStack.alignment = .leading
         cardsStack.spacing = 8
         cardsStack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(cardsStack)
-        for card in [deepSeekCard, codexCard, antigravityCard, minimaxCard] {
-            cardsStack.addArrangedSubview(card)
-            card.widthAnchor.constraint(equalTo: cardsStack.widthAnchor).isActive = true
-        }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
+            header.topAnchor.constraint(equalTo: root.topAnchor, constant: Layout.outerInset),
             // 13 pt：品牌剪影与右侧三个图标按钮离面板左右边缘都留出舒适边距。
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 13),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -13),
-            connectionBar.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 7),
+            connectionBar.topAnchor.constraint(equalTo: header.bottomAnchor, constant: Layout.sectionSpacing),
             connectionBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             connectionBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             errorHeight,
-            errorLabel.topAnchor.constraint(equalTo: connectionBar.bottomAnchor, constant: 7),
+            errorSpacing,
             errorLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             errorLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            scroll.topAnchor.constraint(equalTo: errorLabel.bottomAnchor, constant: 7),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+            viewport.topAnchor.constraint(equalTo: errorLabel.bottomAnchor, constant: Layout.sectionSpacing),
+            viewport.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            viewport.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -cardInset),
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            cardsStack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 12),
-            cardsStack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -12),
-            cardsStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 12),
-            cardsStack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -12),
+            cardsStack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: cardInset),
+            cardsStack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -cardInset),
+            cardsStack.topAnchor.constraint(equalTo: document.topAnchor, constant: Layout.cardsTop),
+            cardsStack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
         ])
         updateCards(now())
         updateConnection(serverName: nil, sshText: "未配置服务器", sshOK: nil, proxy: nil)
@@ -185,17 +180,12 @@ final class QuotaPopoverViewController: NSViewController {
         if live {
             if snapshot.cards.contains(where: { !isPlaceholder($0) }) { hasLiveSnapshot = true }
             if fallbackSnapshot == nil { fallbackSnapshot = self.snapshot }
-            if let mini = snapshot.card(.minimax) {
-                minimaxTrusted = !isPlaceholder(mini)
-            } else {
-                minimaxTrusted = false
-            }
+            verifiedCards = Set(snapshot.cards.filter { !isPlaceholder($0) }.map(\.id))
         } else {
-            minimaxTrusted = false
+            verifiedCards.removeAll()
             fallbackSnapshot = nil
         }
         self.snapshot = snapshot
-        loadFailed = false
         errorLabel.isHidden = true
         errorHeight.constant = 0
         updateCards(now())
@@ -206,7 +196,6 @@ final class QuotaPopoverViewController: NSViewController {
     func setLoading() {
         isRefreshing = true
         if fallbackSnapshot == nil { fallbackSnapshot = snapshot }
-        loadFailed = false
         errorLabel.isHidden = true
         errorHeight.constant = 0
         updateCards(now())
@@ -225,7 +214,6 @@ final class QuotaPopoverViewController: NSViewController {
         errorLabel.stringValue = snapshot == nil ? message : "刷新失败，显示上次读取"
         errorLabel.toolTip = message
         errorLabel.isHidden = false
-        loadFailed = true
         isRefreshing = false
         fallbackSnapshot = nil
         updateCards(now())
@@ -238,6 +226,7 @@ final class QuotaPopoverViewController: NSViewController {
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.updateCards(self.now())
+            self.refreshSize()
         }
         RunLoop.main.add(timer, forMode: .common)
         countdown = timer
@@ -252,30 +241,36 @@ final class QuotaPopoverViewController: NSViewController {
         card.status == .unavailable && card.checkedAt == nil && card.errorCode == nil
     }
 
-    private func cardFor(_ id: QuotaCardID) -> (QuotaCard?, Bool) {
-        if id == .minimax, !minimaxTrusted { return (nil, isRefreshing) }
-        let incoming = snapshot?.card(id)
-        if id == .minimax, isRefreshing, let incoming, isPlaceholder(incoming) {
+    private func cardFor(_ incoming: QuotaCard) -> (QuotaCard?, Bool) {
+        if incoming.requireLiveVerification, !verifiedCards.contains(incoming.id) {
+            return (nil, isRefreshing)
+        }
+        if isRefreshing, isPlaceholder(incoming) {
+            if let old = fallbackSnapshot?.card(incoming.id), !isPlaceholder(old) { return (old, false) }
             return (nil, true)
         }
-        if isRefreshing, let incoming, isPlaceholder(incoming) {
-            if let old = fallbackSnapshot?.card(id), !isPlaceholder(old) { return (old, false) }
-            return (nil, true)
-        }
-        let missingLoading = snapshot == nil && !loadFailed
-        return (incoming, incoming == nil ? missingLoading : false)
+        return (incoming, false)
     }
 
     private func updateCards(_ now: Date) {
         let origin = scroll.contentView.bounds.origin
-        let deepseek = cardFor(.deepseek)
-        let codex = cardFor(.codex)
-        let agy = cardFor(.agy)
-        let minimax = cardFor(.minimax)
-        deepSeekCard.update(deepseek.0, now: now, loading: deepseek.1)
-        codexCard.update(codex.0, now: now, loading: codex.1)
-        antigravityCard.update(agy.0, now: now, loading: agy.1)
-        minimaxCard.update(minimax.0, now: now, loading: minimax.1)
+        let incoming = snapshot?.cards ?? []
+        if cards.map(\.id) != incoming.map(\.id) {
+            let previous = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
+            for card in cards {
+                cardsStack.removeArrangedSubview(card)
+                card.removeFromSuperview()
+            }
+            cards = incoming.map { previous[$0.id] ?? QuotaCardView(id: $0.id, title: $0.title) }
+            for card in cards {
+                cardsStack.addArrangedSubview(card)
+                card.widthAnchor.constraint(equalTo: cardsStack.widthAnchor).isActive = true
+            }
+        }
+        for (view, metadata) in zip(cards, incoming) {
+            let (value, loading) = cardFor(metadata)
+            view.update(value, now: now, loading: loading, metadata: metadata)
+        }
         view.layoutSubtreeIfNeeded()
         let maxY = max(0, document.frame.height - scroll.contentView.bounds.height)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(origin.y, 0), maxY)))
@@ -285,10 +280,12 @@ final class QuotaPopoverViewController: NSViewController {
     func refreshSize() {
         guard isViewLoaded else { return }
         errorHeight.constant = measuredErrorHeight()
+        errorSpacing.constant = errorHeight.constant > 0 ? Layout.sectionSpacing : 0
         view.layoutSubtreeIfNeeded()
-        let chrome = 8 + header.fittingSize.height + 7 + connectionBar.fittingSize.height
-            + 7 + errorHeight.constant + 7 + 8
-        let documentHeight = cardsStack.fittingSize.height + 24
+        let chrome = header.fittingSize.height + connectionBar.fittingSize.height
+            + Layout.outerInset + 2 * Layout.sectionSpacing + QuotaScrollView.cardInset
+            + errorSpacing.constant + errorHeight.constant
+        let documentHeight = cardsStack.fittingSize.height + Layout.cardsTop
         let maxHeight = min(520, max(200, screenHeight - 32))
         let target = min(maxHeight, max(200, chrome + documentHeight))
         preferredContentSize = NSSize(width: Self.popoverWidth, height: target)

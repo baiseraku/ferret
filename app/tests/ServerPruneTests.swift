@@ -24,7 +24,7 @@ func runServerPruneTests() {
     expect(loaded.config.servers[0].probeHost == "lab" && loaded.config.servers[0].sshHost == "tunnel",
            "mixed config keeps both aliases")
     expect(loaded.config.workspaces?.count == 1 && loaded.config.mirrorRoot == "~/Mirrors"
-           && loaded.config.magpieScope == "project", "mixed config keeps modern records")
+           && loaded.config.agentScope == .project, "mixed config keeps modern records")
     try? writeConfig(loaded.config, to: path)
     let roundTrip = loadConfigResult(at: path)
     expect(roundTrip.error == nil && roundTrip.config.workspaces?.count == 1

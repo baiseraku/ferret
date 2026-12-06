@@ -188,10 +188,6 @@ def remote_job(workspace, action, job_id, tail_lines=100):
                     retryable=action == "status")
 
 
-def shallow_tree(workspace):
-    return _file_tool(workspace, "refresh-docs", "shallow_tree", ".")
-
-
 def doc_stat(workspace, path):
     return _file_tool(workspace, "refresh-docs", "stat", path)
 

@@ -5,8 +5,8 @@ import Cocoa
 enum ButtonMetrics {
     /// 按钮左/右边缘到内容（图标或文字）的内边距。
     static let horizontalInset: CGFloat = 11
-    /// 图标到文字的间距：几何 5 pt，叠加符号自带留白后视觉约 6 pt。
-    static let iconGap: CGFloat = 5
+    /// 图标到文字的间距：6 pt。
+    static let iconGap: CGFloat = 6
     /// 纯图标按钮的边长：图标在热区正中，四周留出舒适余量。
     static let iconSide: CGFloat = 26
 }

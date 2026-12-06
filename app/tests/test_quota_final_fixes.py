@@ -18,6 +18,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from quota import agy, cache, cli, codex, http_client
+from quota_test_support import CARD_IDS
 
 BASE = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 STAMP = cache.rfc3339(BASE)
@@ -220,7 +221,7 @@ class MetaFailureTests(Base):
                     calls.append(card_id)
                     return fresh(card_id, plan)
                 return run
-            return {card_id: task(card_id) for card_id in cache.CARD_IDS[:3]}
+            return {card_id: task(card_id) for card_id in CARD_IDS[:3]}
 
         code, out, _ = self.run_cli(tasks("plus"), now=BASE)
         self.assertEqual(code, 0)
@@ -246,7 +247,7 @@ class MetaFailureTests(Base):
         code, out, _ = self.run_cli(tasks("plus"), now=BASE)
         self.assertEqual(code, 0)
         self.assertEqual(calls, ["codex"])
-        self.assertEqual(json.loads(out)["cards"][1]["data"]["plan"], "plus")
+        self.assertEqual(json.loads(out)["cards"][1]["plan"], "plus")
 
 
 class FromCacheTests(Base):
@@ -259,7 +260,7 @@ class FromCacheTests(Base):
                     calls.append(card_id)
                     return fresh(card_id, plan)
                 return run
-            return {card_id: task(card_id) for card_id in cache.CARD_IDS}
+            return {card_id: task(card_id) for card_id in CARD_IDS}
 
         code, out, _ = self.run_cli(collectors())
         self.assertEqual(code, 0)
@@ -271,7 +272,7 @@ class FromCacheTests(Base):
         def boom():
             raise AssertionError("cache should hit")
 
-        code, out, _ = self.run_cli({card_id: boom for card_id in cache.CARD_IDS})
+        code, out, _ = self.run_cli({card_id: boom for card_id in CARD_IDS})
         self.assertEqual(code, 0)
         second = json.loads(out)
         self.assertTrue(all(card["fromCache"] is True for card in second["cards"][:3]))
@@ -287,7 +288,7 @@ class FromCacheTests(Base):
         def clean(card_id):
             return lambda: fresh(card_id)
 
-        self.run_cli({card_id: clean(card_id) for card_id in cache.CARD_IDS})
+        self.run_cli({card_id: clean(card_id) for card_id in CARD_IDS})
 
         def fast(card_id):
             return lambda: fresh(card_id)
@@ -307,7 +308,7 @@ class FromCacheTests(Base):
         self.assertFalse(first["cards"][0]["fromCache"])
         final = json.loads(lines[-1])
         self.assertFalse(final["cards"][1]["fromCache"])
-        self.assertEqual(final["cards"][1]["data"]["plan"], "pro")
+        self.assertEqual(final["cards"][1]["plan"], "pro")
 
 
 class SingleReadTests(Base):
@@ -322,9 +323,9 @@ class SingleReadTests(Base):
 
     def test_cache_and_digest_use_one_raw_read(self):
         first = {"schemaVersion": 1, "generatedAt": STAMP,
-                 "cards": [self._card(card_id, "plus") for card_id in cache.CARD_IDS]}
+                 "cards": [self._card(card_id, "plus") for card_id in CARD_IDS]}
         second = {"schemaVersion": 1, "generatedAt": STAMP,
-                  "cards": [self._card(card_id, "pro") for card_id in cache.CARD_IDS]}
+                  "cards": [self._card(card_id, "pro") for card_id in CARD_IDS]}
         first_bytes = cache.serialize(first)
         second_bytes = cache.serialize(second)
         self.cache_path.write_bytes(first_bytes)
@@ -345,10 +346,10 @@ class SingleReadTests(Base):
 
         with patch.object(Path, "read_bytes", reader):
             code, out, _ = self.run_cli(
-                {card_id: boom for card_id in cache.CARD_IDS})
+                {card_id: boom for card_id in CARD_IDS})
         self.assertEqual(code, 0)
         self.assertEqual(len(reads), 1)
-        self.assertEqual(json.loads(out)["cards"][1]["data"]["plan"], "plus")
+        self.assertEqual(json.loads(out)["cards"][1]["plan"], "plus")
 
 
 class SignalFastCleanupTests(unittest.TestCase):

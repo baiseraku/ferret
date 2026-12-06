@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 
 struct SavedServer: Codable {
     var name: String
@@ -98,6 +99,22 @@ extension RemoteWorkspace {
     }
 }
 
+enum AgentScope: String, Codable, CaseIterable {
+    case project, global
+
+    var label: String {
+        switch self {
+        case .project: return "仅镜像项目"
+        case .global: return "全局（所有项目）"
+        }
+    }
+}
+
+struct AgentIntegration: Codable, Equatable {
+    var enabled: Bool
+    var scope: AgentScope
+}
+
 struct AppConfig: Codable {
     var servers: [SavedServer] = []
     var selected: Int = 0
@@ -105,7 +122,8 @@ struct AppConfig: Codable {
     var syncPaths: SyncPaths? = nil
     var mirrorRoot: String? = nil
     var workspaces: [RemoteWorkspace]? = nil
-    var magpieScope: String? = nil
+    var agentScope: AgentScope = .project
+    var agentIntegrations: [String: AgentIntegration] = [:]
     var proxyMode: String? = nil
     var proxyURL: String? = nil
 
@@ -113,11 +131,13 @@ struct AppConfig: Codable {
         let path = mirrorRoot ?? (NSHomeDirectory() + "/FerretWorkspaces")
         return (path as NSString).expandingTildeInPath
     }
-
-    var workspaceMagpieScope: String { magpieScope == "project" ? "project" : "global" }
 }
 
 extension AppConfig {
+    private enum LegacyAgentKeys: String, CodingKey {
+        case magpieScope
+    }
+
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         servers = try values.decodeIfPresent([SavedServer].self, forKey: .servers) ?? []
@@ -126,7 +146,12 @@ extension AppConfig {
         syncPaths = try values.decodeIfPresent(SyncPaths.self, forKey: .syncPaths)
         mirrorRoot = try values.decodeIfPresent(String.self, forKey: .mirrorRoot)
         workspaces = try values.decodeIfPresent([RemoteWorkspace].self, forKey: .workspaces)
-        magpieScope = try values.decodeIfPresent(String.self, forKey: .magpieScope)
+        let old = try decoder.container(keyedBy: LegacyAgentKeys.self)
+        let preferredScope = try values.decodeIfPresent(String.self, forKey: .agentScope)
+        let oldScope = try? old.decodeIfPresent(String.self, forKey: .magpieScope)
+        agentScope = preferredScope.flatMap(AgentScope.init(rawValue:))
+            ?? oldScope.flatMap(AgentScope.init(rawValue:)) ?? .project
+        agentIntegrations = try values.decodeIfPresent([String: AgentIntegration].self, forKey: .agentIntegrations) ?? [:]
         proxyMode = try values.decodeIfPresent(String.self, forKey: .proxyMode)
         proxyURL = try values.decodeIfPresent(String.self, forKey: .proxyURL)
     }
@@ -179,7 +204,7 @@ func loadConfigResult(at path: String = CONFIG_FILE) -> ConfigLoadResult {
         let legacyKeys = ["sshHost", "desktopHost"]
         let hasLegacy = legacyKeys.contains { object.keys.contains($0) }
         let modernKeys = ["selected", "compression", "syncPaths", "mirrorRoot", "workspaces",
-                          "magpieScope", "proxyMode", "proxyURL"]
+                          "agentScope", "agentIntegrations", "magpieScope", "proxyMode", "proxyURL"]
         let hasModern = modernKeys.contains { object.keys.contains($0) }
 
         // 无 servers、无旧登录键，但含现代字段：保留记录并暂停写入。
@@ -229,4 +254,34 @@ func writeConfig(_ config: AppConfig, to path: String = CONFIG_FILE) throws {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let data = try encoder.encode(config)
     try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+}
+
+func saveConfigPreservingAgents(_ candidate: AppConfig, to path: String = CONFIG_FILE) throws -> AppConfig {
+    let parent = URL(fileURLWithPath: path).deletingLastPathComponent()
+    let lock = parent.appendingPathComponent(".agent-integrations.lock").path
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    // Shared with the CLI so concurrent server edits retain the newest Agent preferences.
+    let descriptor = open(lock, O_CREAT | O_RDWR | O_NONBLOCK | O_NOFOLLOW, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+        throw POSIXError(.EINVAL)
+    }
+    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+        throw NSError(domain: "Ferret.Configuration", code: Int(errno),
+                      userInfo: [NSLocalizedDescriptionKey: "Agent 配置正在更新，请重试"])
+    }
+
+    var merged = candidate
+    if FileManager.default.fileExists(atPath: path) {
+        let current = loadConfigResult(at: path)
+        if let error = current.error {
+            throw NSError(domain: "Ferret.Configuration", code: 1, userInfo: [NSLocalizedDescriptionKey: error])
+        }
+        merged.agentScope = current.config.agentScope
+        merged.agentIntegrations = current.config.agentIntegrations
+    }
+    try writeConfig(merged, to: path)
+    return merged
 }

@@ -1,6 +1,7 @@
 """Remote mirror behavior with SSH replaced by a local helper subprocess."""
 
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -29,6 +30,14 @@ class MirrorFixture(unittest.TestCase):
         session = tempfile.TemporaryDirectory(dir=state, prefix="remote-mcp-test-")
         self.addCleanup(session.cleanup)
         self.state = Path(session.name).resolve()
+        self.home = self.state / "home"
+        self.home.mkdir()
+        self.config = self.home / "Library/Application Support/Ferret/config.json"
+        environment = patch.dict(os.environ, {"HOME": str(self.home), "CFFIXED_USER_HOME": str(self.home)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for key in ("CODEX_HOME", "DSH_HOME", "MINIMAX_DATA_DIR", "MAVIS_DATA_DIR"):
+            os.environ.pop(key, None)
         self.root = self.state / "mirrors"
         self.remote = self.state / "server" / "repo"
         self.remote.mkdir(parents=True)
@@ -38,7 +47,7 @@ class MirrorFixture(unittest.TestCase):
 
     def create(self, *, remote=None, host="probe", sandbox="workspace-write", name="Research Server"):
         result = workspace_cli.create_mirror(self.root, name, host,
-                                             str(remote or self.remote), sandbox=sandbox)
+                                             str(remote or self.remote), sandbox=sandbox, config_path=self.config)
         self.assertNotIn("docsError", result)
         return binding.load_binding(result["mirrorPath"])
 
@@ -70,6 +79,8 @@ class BindingTests(MirrorFixture):
             "remotePath": str(self.remote), "createdAt": workspace.created_at,
         })
         self.assertTrue((workspace.mirror_dir / ".ferret" / "audit.log").is_file())
+        self.assertEqual(meta.read_bytes(), meta.with_name("binding.json").read_bytes())
+        self.assertFalse((workspace.mirror_dir / ".agents/hooks.json").exists())
         self.assertTrue((workspace.mirror_dir / ".ferret" / "tmp").is_dir())
         self.assertTrue(workspace.cache_dir.is_dir())
 
@@ -154,15 +165,16 @@ class DocumentTests(MirrorFixture):
         self.assertIn("`localPath` returned by `remote_write` or `remote_edit`", first)
         self.assertIn("Never emit unopenable remote paths", first)
         self.assertIn(original, first)
-        summary = (workspace.mirror_dir / ".ferret" / "remote-tree.txt").read_text()
-        self.assertIn("  main.py", summary)
-        self.assertNotIn(".git", summary)
-        self.assertNotIn("deep.py", summary)
+        self.assertNotIn("Remote tree preview", first)
+        legacy_tree = workspace.mirror_dir / ".ferret" / "remote-tree.txt"
+        self.assertFalse(legacy_tree.exists())
         self.assertEqual(mirror_docs.strip_managed_block(first), original)
 
+        legacy_tree.write_text("stale preview\n")
         path.write_bytes(b"User prefix\r\n" + first.encode() + b"\r\nLocal notes\r\n")
         (self.remote / "AGENTS.md").write_text("# Updated upstream\n")
         mirror_docs.refresh_docs(workspace)
+        self.assertFalse(legacy_tree.exists())
         updated = path.read_bytes()
         self.assertTrue(updated.startswith(b"User prefix\r\n"))
         self.assertTrue(updated.endswith(b"\r\nLocal notes\r\n"))
@@ -230,7 +242,7 @@ class CacheTests(MirrorFixture):
 
         docs = workspace.cache_dir / "AGENTS.md"
         source = "# Actual project instructions\n"
-        docs.write_text(mirror_docs.merge_document("", mirror_docs.managed_block(workspace, ""), source))
+        docs.write_text(mirror_docs.merge_document("", mirror_docs.managed_block(workspace), source))
         (workspace.cache_dir / ".ferret-private").write_text("private")
         result = cache_ops.cache_push(workspace, ["AGENTS.md", ".ferret-private"])
         self.assertEqual(result["pushed"], ["AGENTS.md"])

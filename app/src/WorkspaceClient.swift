@@ -27,67 +27,15 @@ struct BusyProcess: Decodable {
 struct WorkspaceBusyResult: Decodable {
     let processes: [BusyProcess]
     let detail: String?
-}
-
-struct MagpieStatus: Decodable {
-    let available: Bool
-    let binary: String?
-    let version: String?
-    let mcpRegistered: Bool
-    let mcpAgents: [String]?
-    let mcpHub: String?
-    let pluginRegistered: Bool
-    let detail: [String: String]
-
-    var mcpRegistrationLabel: String {
-        guard mcpRegistered else { return "未注册" }
-        let hub = mcpHub ?? "direct"
-        guard let count = mcpAgents?.count else { return "已注册 (\(hub))" }
-        let agents = count == 0 ? "未绑定 Agent" : "\(count) 个 Agent"
-        return "已注册 (\(hub) · \(agents))"
-    }
-}
-
-struct MagpieOperationResult: Decodable {
-    let ok: Bool
-    let pluginRemoved: Bool?
-    let detail: Detail
-
-    enum Detail: Decodable {
-        case message(String)
-        case steps([String: Step])
-
-        struct Step: Decodable {
-            let ok: Bool?
-            let detail: String
-        }
-
-        init(from decoder: Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            if let message = try? value.decode(String.self) {
-                self = .message(message)
-            } else {
-                self = .steps(try value.decode([String: Step].self))
-            }
-        }
-
-        var message: String? {
-            switch self {
-            case .message(let message): return message
-            case .steps(let steps):
-                let issues = steps.sorted { $0.key < $1.key }.compactMap { name, step in
-                    step.ok == true ? nil : (step.detail.isEmpty ? name : step.detail)
-                }
-                return issues.isEmpty ? nil : issues.joined(separator: "\n")
-            }
-        }
-    }
+    let bindingIssue: AgentDetail?
 }
 
 struct WorkspaceOperationResult: Decodable {
     let mirrorPath: String
     let freedBytes: Int64?
-    let magpie: MagpieOperationResult?
+    let docsError: String?
+    let agentSync: AgentLifecycleReply?
+    let agentDetach: AgentLifecycleReply?
 }
 
 struct WorkspaceCreateResult: Decodable {
@@ -100,7 +48,7 @@ struct WorkspaceCreateResult: Decodable {
     let sandbox: String
     let createdAt: String
     let docsError: String?
-    let magpie: MagpieOperationResult?
+    let agentSync: AgentLifecycleReply?
 
     var workspace: RemoteWorkspace {
         RemoteWorkspace(id: id, name: name, serverName: serverName, probeHost: probeHost,
@@ -127,22 +75,12 @@ enum WorkspaceSizeFormatting {
 }
 
 func workspaceCLIScriptPath() -> String {
-    workspaceResourcePath("remote_mcp/workspace_cli.py", preferInstalled: false)
-}
-
-func mcpServerScriptPath() -> String {
-    workspaceResourcePath("remote_mcp/server.py", preferInstalled: true)
-}
-
-func magpiePluginDirPath() -> String {
-    workspaceResourcePath("remote_plugin", preferInstalled: true)
-}
-
-private func workspaceResourcePath(_ relativePath: String, preferInstalled: Bool) -> String {
-    var roots = [Bundle.main.resourcePath].compactMap { $0 }
-    if preferInstalled { roots.insert("/Applications/Ferret.app/Contents/Resources", at: 0) }
-    return roots.map { $0 + "/" + relativePath }.first { FileManager.default.fileExists(atPath: $0) }
-        ?? ROOT + "/scripts/" + relativePath
+    let relativePath = "remote_mcp/workspace_cli.py"
+    if let resource = Bundle.main.resourcePath {
+        let bundled = resource + "/" + relativePath
+        if FileManager.default.fileExists(atPath: bundled) { return bundled }
+    }
+    return ROOT + "/scripts/" + relativePath
 }
 
 struct WorkspaceFailure: LocalizedError {
@@ -217,24 +155,6 @@ struct WorkspaceClient {
         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 
-    func updateMagpieProject(_ path: String, attach: Bool) throws -> MagpieOperationResult {
-        // 复用 Phase 1A 项目操作，也适用于镜像已被手动删除的情况。
-        let script = """
-        import json, sys
-        sys.path.insert(0, sys.argv[1])
-        from remote_mcp import binding, magpie_bridge
-        if sys.argv[2] == "attach":
-            mirror = binding.load_binding(sys.argv[3])
-            result = magpie_bridge.magpie_project_attach(mirror.mirror_dir)
-        else:
-            result = magpie_bridge.magpie_project_detach(sys.argv[3])
-        print(json.dumps(result))
-        """
-        let directory = URL(fileURLWithPath: workspaceCLIScriptPath()).deletingLastPathComponent().deletingLastPathComponent()
-        return try runPython(MagpieOperationResult.self,
-                             ["-c", script, directory.path, attach ? "attach" : "detach", path], timeout: 105)
-    }
-
     private func runPython<Response: Decodable>(_ type: Response.Type, _ args: [String],
                                                timeout: TimeInterval) throws -> Response {
         let output = try WorkspaceProcess.run("/usr/bin/python3", ["-B"] + args, timeout: timeout)
@@ -247,18 +167,31 @@ struct WorkspaceClient {
             do { return try decoder.decode(type, from: output.stdout) }
             catch { throw WorkspaceFailure(message: "无法读取工作区 CLI 返回的 JSON：\(error.localizedDescription)") }
         }
-        if let reply = try? decoder.decode(WorkspaceErrorReply.self, from: output.stdout) {
-            throw WorkspaceFailure(message: reply.error)
+        if Response.self == AgentStatusReply.self, let report = try? decoder.decode(type, from: output.stdout) {
+            return report
         }
-        if let reply = try? decoder.decode(MagpieOperationResult.self, from: output.stdout),
-           let detail = reply.detail.message {
-            throw WorkspaceFailure(message: detail)
+        if let reply = try? decoder.decode(WorkspaceErrorReply.self, from: output.stdout) {
+            throw WorkspaceFailure(message: reply.message)
         }
         throw WorkspaceFailure(message: output.failureMessage)
     }
 
     private struct WorkspaceErrorReply: Decodable {
-        let error: String
+        let message: String
+
+        private enum CodingKeys: String, CodingKey { case error, agentDetach }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let base: String
+            if let text = try? container.decode(String.self, forKey: .error) {
+                base = text
+            } else {
+                base = try container.decode(AgentDetail.self, forKey: .error).message
+            }
+            let detach = try? container.decodeIfPresent(AgentLifecycleReply.self, forKey: .agentDetach)
+            message = ([base] + (detach?.issues ?? [])).joined(separator: " · ")
+        }
     }
 }
 

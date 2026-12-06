@@ -12,10 +12,13 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "remote_mcp"
 
-from . import binding, magpie_bridge, mirror_docs, mirror_fs, remote_ops
+from . import binding, mirror_docs, mirror_fs, remote_ops
+from .agents import cli as agent_cli
+from .agents.config_io import AgentError
+from .agents.manager import Manager
 
 
-def create_mirror(mirror_root, server_name, host, remote_path, sandbox="workspace-write", magpie_attach=False):
+def create_mirror(mirror_root, server_name, host, remote_path, sandbox="workspace-write", config_path=None):
     if not remote_path.startswith("/"):
         raise ValueError("Remote workspace path must be absolute")
     remote_path = binding.normalize_remote_path(remote_path)
@@ -40,12 +43,27 @@ def create_mirror(mirror_root, server_name, host, remote_path, sandbox="workspac
                 shutil.rmtree(mirror)
                 raise
     result = workspace.info()
+    result.update(refresh_mirror(workspace, config_path))
+    return result
+
+
+def _agent_lifecycle(operation, mirror, config_path, **options):
     try:
-        mirror_docs.refresh_docs(workspace)
+        return operation(mirror, config_path=config_path, **options)
+    except AgentError as error:
+        return {"ok": False, "error": {"code": error.code, "message": str(error)}}
+    except (OSError, ValueError):
+        return {"ok": False, "error": {
+            "code": "AGENT_LIFECYCLE_FAILED", "message": "无法更新镜像的 Agent 配置。"
+        }}
+
+
+def refresh_mirror(workspace, config_path=None):
+    try:
+        result = mirror_docs.refresh_docs(workspace)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        result["docsError"] = str(error)
-    if magpie_attach:
-        result["magpie"] = magpie_bridge.magpie_project_attach(mirror)
+        result = {"mirrorPath": str(workspace.mirror_dir), "docsError": str(error)}
+    result["agentSync"] = _agent_lifecycle(agent_cli.sync_mirror, workspace.mirror_dir, config_path)
     return result
 
 
@@ -54,13 +72,12 @@ def initialize_mirror(workspace):
     control = binding.real_child(mirror, ".ferret", create=True)
     binding.real_child(mirror, "cache", create=True)
     mirror_fs.write_json(mirror, control / "cache-index.json", {})
-    for name in ("remote-tree.txt", "audit.log"):
-        mirror_fs.write_local(mirror, control / name, b"")
-    managed = mirror_docs.managed_block(workspace, "").encode()
+    mirror_fs.write_local(mirror, control / "audit.log", b"")
+    managed = mirror_docs.managed_block(workspace).encode()
     for name in mirror_docs.DOC_NAMES:
         mirror_fs.write_local(mirror, mirror / name, managed, mode=0o644)
-    mirror_docs.write_antigravity_hooks(workspace)
-    mirror_fs.write_json(mirror, control / "meta.json", workspace.metadata())
+    for name in reversed(binding.BINDING_NAMES):
+        mirror_fs.write_json(mirror, control / name, workspace.metadata())
 
 
 def stats_all(mirrors_json):
@@ -70,8 +87,10 @@ def stats_all(mirrors_json):
     return [mirror_fs.mirror_stats(path) for path in mirrors]
 
 
-def check_busy(path):
-    workspace = binding.load_binding(path)
+def check_busy(path, config_path=None):
+    workspace, issue = Manager(config_path).inspect_mirror(path)
+    if issue is not None:
+        return {"processes": [], "bindingIssue": issue}
     try:
         result = subprocess.run(["lsof", "-Fpc", "+D", str(workspace.mirror_dir)], capture_output=True,
                                 text=True, errors="replace", timeout=10)
@@ -114,32 +133,33 @@ def parser():
     create.add_argument("--host", required=True)
     create.add_argument("--remote-path", required=True)
     create.add_argument("--sandbox", default="workspace-write", choices=binding.SANDBOX_MODES)
-    create.add_argument("--magpie-attach", action="store_true")
+    create.add_argument("--config", dest="config_path")
     create.set_defaults(action=create_mirror)
 
-    _mirror_command(commands, "refresh-docs", lambda path: mirror_docs.refresh_docs(binding.load_binding(path)))
+    refresh = _mirror_command(
+        commands, "refresh-docs",
+        lambda path, config_path: refresh_mirror(binding.load_binding(path), config_path)
+    )
+    refresh.add_argument("--config", dest="config_path")
     _mirror_command(commands, "stats", mirror_fs.mirror_stats)
     _mirror_command(commands, "clear-cache", mirror_fs.clear_cache)
-    _mirror_command(commands, "check-busy", check_busy)
+    busy = _mirror_command(commands, "check-busy", check_busy)
+    busy.add_argument("--config", dest="config_path")
     delete = _mirror_command(commands, "delete", _delete)
-    delete.add_argument("--magpie-detach", action="store_true")
+    delete.add_argument("--config", dest="config_path")
 
     stats = commands.add_parser("stats-all")
     stats.add_argument("--mirrors-json", required=True)
     stats.set_defaults(action=stats_all)
 
-    commands.add_parser("magpie-status").set_defaults(action=magpie_bridge.magpie_status)
-    commands.add_parser("magpie-unregister").set_defaults(action=magpie_bridge.magpie_unregister)
-    register = commands.add_parser("magpie-register")
-    register.add_argument("--scope", default="global", choices=("global", "project"))
-    register.add_argument("--mcp-script", required=True)
-    register.add_argument("--plugin-dir", required=True)
-    register.set_defaults(action=magpie_bridge.magpie_register)
+    agent_cli.register_commands(commands)
     return cli
 
 
-def _delete(path, magpie_detach=False):
-    detach = magpie_bridge.magpie_project_detach if magpie_detach else None
+def _delete(path, config_path=None):
+    def detach(mirror, finalize):
+        return _agent_lifecycle(agent_cli.detach_mirror, mirror, config_path, finalize=finalize)
+
     return mirror_fs.delete_mirror(path, detach=detach)
 
 
@@ -148,6 +168,9 @@ def main(argv=None):
         options = vars(parser().parse_args(argv))
         action = options.pop("action")
         result = action(**options)
+    except AgentError as error:
+        print(json.dumps({"ok": False, "error": {"code": error.code, "message": str(error)}}, ensure_ascii=True))
+        return 1
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(json.dumps({"error": str(error)}, ensure_ascii=True))
         return 1

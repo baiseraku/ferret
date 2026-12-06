@@ -1,9 +1,6 @@
-"""Render local agent instructions and refresh the remote tree preview."""
+"""Render and refresh local agent instructions for a remote mirror."""
 
-from pathlib import Path
-import json
 import re
-import shlex
 import stat
 
 from . import binding, mirror_fs, remote_ops
@@ -15,34 +12,6 @@ REMOTE_BEGIN = "<!-- ferret-remote:source-begin -->"
 REMOTE_END = "<!-- ferret-remote:source-end -->"
 DOC_NAMES = ("AGENTS.md", "CLAUDE.md")
 MAX_DOC_BYTES = 256 * 1024
-
-
-def hook_guard_script_path():
-    relative = Path("remote_plugin/hooks/hook_guard.py")
-    installed = Path("/Applications/Ferret.app/Contents/Resources") / relative
-    if installed.is_file():
-        return installed
-    return Path(__file__).resolve().parents[1] / relative
-
-
-def write_antigravity_hooks(workspace):
-    mirror = workspace.mirror_dir
-    hooks_path = binding.real_child(mirror, ".agents", create=True) / "hooks.json"
-    if hooks_path.is_symlink():
-        raise ValueError(f"Mirror hook file cannot be a symlink: {hooks_path}")
-    hooks = json.loads(hooks_path.read_text(encoding="utf-8")) if hooks_path.exists() else {}
-    if not isinstance(hooks, dict):
-        raise ValueError(f"Expected a JSON object in {hooks_path}")
-    command = {
-        "type": "command",
-        "command": f"/usr/bin/python3 {shlex.quote(str(hook_guard_script_path()))} --client antigravity",
-        "timeout": 10,
-    }
-    hooks["ferret-remote-guard"] = {
-        "SessionStart": [command],
-        "PreToolUse": [{"matcher": "run_command|write_file|edit_file", "hooks": [command]}],
-    }
-    mirror_fs.write_json(mirror, hooks_path, hooks)
 
 
 def _marker(marker):
@@ -67,12 +36,7 @@ def strip_managed_block(text):
     return _marker(REMOTE_END).sub("", _marker(REMOTE_BEGIN).sub("", text))
 
 
-def managed_block(workspace, tree):
-    preview = tree.splitlines()[:20]
-    if preview:
-        tree_section = "\n\nRemote tree preview\n\n" + "\n".join("    " + line for line in preview)
-    else:
-        tree_section = ""
+def managed_block(workspace):
     return (
         f"{BEGIN}\n"
         "# Ferret remote mirror\n\n"
@@ -96,8 +60,8 @@ def managed_block(workspace, tree):
         "\x60[name](<localPath>)\x60 for documents or PDFs. Never emit unopenable remote paths like "
         f"\x60{workspace.remote_path}/...\x60 as clickable links.\n\n"
         "Do not run local Bash to inspect or execute remote code or treat this mirror as the full remote repository. "
-        f"Keep every local preview, temporary file and cached copy inside \x60{workspace.cache_dir}\x60."
-        f"{tree_section}\n{END}\n"
+        f"Keep every local preview, temporary file and cached copy inside \x60{workspace.cache_dir}\x60.\n"
+        f"{END}\n"
     )
 
 
@@ -129,10 +93,8 @@ def refresh_docs(workspace):
     mirror = workspace.mirror_dir
     control = binding.real_child(mirror, ".ferret")
     with binding.directory_lock(control):
-        write_antigravity_hooks(workspace)
-        tree = remote_ops.shallow_tree(workspace)["text"]
         documents = []
-        header = managed_block(workspace, tree)
+        header = managed_block(workspace)
         for name in DOC_NAMES:
             path = mirror / name
             if path.is_symlink():
@@ -145,7 +107,9 @@ def refresh_docs(workspace):
             else:
                 source = ""
             documents.append((path, merge_document(existing, header, source).encode(), mode))
-        mirror_fs.write_local(mirror, control / "remote-tree.txt", tree.encode())
+        legacy_tree = control / "remote-tree.txt"
+        if legacy_tree.exists() and not legacy_tree.is_symlink() and legacy_tree.is_file():
+            legacy_tree.unlink()
         for path, data, mode in documents:
             mirror_fs.write_local(mirror, path, data, mode=mode)
     return {"mirrorPath": str(mirror), "documents": list(DOC_NAMES)}

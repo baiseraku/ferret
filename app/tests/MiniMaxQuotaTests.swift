@@ -41,13 +41,6 @@ private let fourCardJSON = #"""
 ]}
 """#
 
-private let threeCardJSON = #"""
-{"schemaVersion":1,"generatedAt":"2026-01-01T00:00:00Z","cards":[
- {"id":"deepseek","status":"fresh","source":"deepseekOfficial","sampledAt":"2026-01-01T00:00:00Z","checkedAt":"2026-01-01T00:00:00Z","fromCache":false,"data":{"available":true,"balances":[]}},
- {"id":"codex","status":"fresh","source":"codexUsage","sampledAt":"2026-01-01T00:00:00Z","checkedAt":"2026-01-01T00:00:00Z","fromCache":false,"data":{"plan":null,"sessionAccountVerified":true,"windows":[]}},
- {"id":"agy","status":"fresh","source":"agyUsage","sampledAt":"2026-01-01T00:00:00Z","checkedAt":"2026-01-01T00:00:00Z","fromCache":false,"data":{"groups":[]}}
-]}
-"""#
 
 func runMiniMaxQuotaTests() {
     var checks = 0
@@ -91,11 +84,11 @@ func runMiniMaxQuotaTests() {
                == true, "large count tooltip full")
         expect(MiniMaxPresentation.missingGroupLabels(data) == ["图像"], "missing group label")
         expect(MiniMaxPresentation.statusText(data.groups[0].windows[1]) == "70%", "exhausted base percent")
-        expect(QuotaFormatting.errorText("non_official_config", card: .minimax) == "请配置官方订阅地区和 Key",
+        expect(legacyQuotaError("non_official_config", id: "minimax") == "请配置官方订阅地区和 Key",
                "MiniMax region error")
-        expect(QuotaFormatting.errorText("missing_credentials", card: .minimax) == "未配置官方订阅 Key",
+        expect(legacyQuotaError("missing_credentials", id: "minimax") == "未配置官方订阅 Key",
                "MiniMax missing key error")
-        expect(QuotaFormatting.errorText("unsupported_auth", card: .minimax) == "需要官方订阅 Key",
+        expect(legacyQuotaError("unsupported_auth", id: "minimax") == "需要官方订阅 Key",
                "MiniMax auth error")
     } catch {
         fatalError("FAIL minimax data: \(error)")
@@ -145,12 +138,12 @@ func runMiniMaxQuotaTests() {
         {"schemaVersion":1,"cards":[{"id":"minimax","status":"stale","source":"minimaxTokenPlan","sampledAt":"2026-01-01T00:00:00Z","checkedAt":"2026-01-01T00:00:00Z","fromCache":true,"data":MINIMAX_DATA}]}
         """#
         let stale = try miniDecode(staleJSON.replacingOccurrences(of: "MINIMAX_DATA", with: miniMaxDataJSON))
-        expect(QuotaFormatting.sampleText(stale.card(.minimax), now: now)?.contains("上次读取") == true,
+        expect(QuotaFormatting.sampleText(stale.card("minimax"), now: now)?.contains("上次读取") == true,
                "in-flight MiniMax reading is last read")
         let freshJSON = staleJSON.replacingOccurrences(of: "\"stale\"", with: "\"fresh\"")
             .replacingOccurrences(of: "\"fromCache\":true", with: "\"fromCache\":false")
         let fresh = try miniDecode(freshJSON.replacingOccurrences(of: "MINIMAX_DATA", with: miniMaxDataJSON))
-        expect(QuotaFormatting.sampleText(fresh.card(.minimax), now: now)?.contains("采样于") == true,
+        expect(QuotaFormatting.sampleText(fresh.card("minimax"), now: now)?.contains("采样于") == true,
                "fresh MiniMax reading is sampled")
     } catch {
         fatalError("FAIL minimax sample text: \(error)")
@@ -159,8 +152,8 @@ func runMiniMaxQuotaTests() {
     // 卡片只展示周额度：5 小时 / 24 小时的短窗口不再出现。
     do {
         let snapshot = try miniDecode(fourCardJSON.replacingOccurrences(of: "MINIMAX_DATA", with: miniMaxDataJSON))
-        let weeklyCard = MiniMaxQuotaCardView()
-        weeklyCard.update(snapshot.card(.minimax), now: now)
+        let weeklyCard = UnifiedQuotaCardView(id: "minimax")
+        weeklyCard.update(snapshot.card("minimax"), now: now)
         let texts = displayedTexts(weeklyCard)
         expect(!texts.contains { $0.contains("5 小时") || $0.contains("24 小时") }, "短窗口不展示")
         expect(texts.contains("文本 · 周"), "只展示周窗口")
@@ -170,29 +163,29 @@ func runMiniMaxQuotaTests() {
         expect(texts.contains { $0.contains("重置") }, "重置倒计时保留")
 
         let sharedJSON = #"{"groups":[{"id":"g1","kind":"text","available":true,"windows":[{"id":"weekly","durationSeconds":604800,"remainingPercent":50,"limitState":"limited","boostPermille":1000}]},{"id":"g2","kind":"image","available":true,"windows":[{"id":"weekly","durationSeconds":604800,"remainingPercent":50,"limitState":"limited","boostPermille":1000}]}]}"#
-        let sharedCard = MiniMaxQuotaCardView()
-        sharedCard.update(try miniDecode(miniMaxSnapshot(sharedJSON)).card(.minimax), now: now)
+        let sharedCard = UnifiedQuotaCardView(id: "minimax")
+        sharedCard.update(try miniDecode(miniMaxSnapshot(sharedJSON)).card("minimax"), now: now)
         let sharedTexts = displayedTexts(sharedCard)
         expect(sharedTexts.contains("共享周额度 · 周"), "共享周额度合并展示")
         expect(sharedTexts.filter { $0.hasSuffix("· 周") }.count == 1, "合并后只有一条周额度")
 
         let intervalOnlyJSON = #"{"groups":[{"id":"g","kind":"text","available":true,"windows":[{"id":"interval","durationSeconds":18000,"remainingPercent":85,"limitState":"limited"}]}]}"#
-        let emptyCard = MiniMaxQuotaCardView()
-        emptyCard.update(try miniDecode(miniMaxSnapshot(intervalOnlyJSON)).card(.minimax), now: now)
+        let emptyCard = UnifiedQuotaCardView(id: "minimax")
+        emptyCard.update(try miniDecode(miniMaxSnapshot(intervalOnlyJSON)).card("minimax"), now: now)
         expect(displayedTexts(emptyCard).contains("暂无周额度"), "无周窗口时显示空态")
 
         // weekly 窗口标题固定为「周」，不再按时长映射。
         for seconds in [18_000, 86_400] {
             let json = "{\"groups\":[{\"id\":\"g\",\"available\":true,\"windows\":[{\"id\":\"weekly\",\"durationSeconds\":\(seconds)}]}]}"
-            let card = MiniMaxQuotaCardView()
-            card.update(try miniDecode(miniMaxSnapshot(json)).card(.minimax), now: now)
+            let card = UnifiedQuotaCardView(id: "minimax")
+            card.update(try miniDecode(miniMaxSnapshot(json)).card("minimax"), now: now)
             let titles = displayedTexts(card)
             expect(titles.contains { $0.hasSuffix("· 周") }, "weekly 标题固定为周")
             expect(!titles.contains { $0.contains("5 小时") || $0.contains("24 小时") }, "weekly 不映射短窗口")
         }
         let twoJSON = #"{"groups":[{"id":"g1","available":true,"windows":[{"id":"weekly","durationSeconds":604800}]},{"id":"g2","available":true,"windows":[{"id":"weekly","durationSeconds":86400}]}]}"#
-        let twoCard = MiniMaxQuotaCardView()
-        twoCard.update(try miniDecode(miniMaxSnapshot(twoJSON)).card(.minimax), now: now)
+        let twoCard = UnifiedQuotaCardView(id: "minimax")
+        twoCard.update(try miniDecode(miniMaxSnapshot(twoJSON)).card("minimax"), now: now)
         expect(displayedTexts(twoCard).filter { $0.hasSuffix("· 周") }.count == 2, "不同 durationSeconds 的周窗口不合并")
     } catch {
         fatalError("FAIL minimax weekly-only: \(error)")
@@ -201,26 +194,26 @@ func runMiniMaxQuotaTests() {
     // 四卡成功、旧三卡兼容与损坏第四卡隔离。
     do {
         let four = try miniDecode(fourCardJSON.replacingOccurrences(of: "MINIMAX_DATA", with: miniMaxDataJSON))
-        expect(four.cards.count == 4 && four.card(.minimax) != nil, "four cards decode")
-        let card = MiniMaxQuotaCardView()
+        expect(four.cards.count == 4 && four.card("minimax") != nil, "four cards decode")
+        let card = UnifiedQuotaCardView(id: "minimax")
+        card.update(four.card("minimax"), now: now)
         expect(card.title == "MiniMax", "MiniMax card title")
-        card.update(four.card(.minimax), now: now)
         card.frame.size = NSSize(width: 312, height: 0)
         card.layoutSubtreeIfNeeded()
         expect(card.fittingSize.height > 60, "MiniMax card renders body")
-        expect(QuotaCardID.allIDs == [.deepseek, .codex, .agy, .minimax], "card order")
+        expect(four.cards.map(\.id) == ["deepseek", "codex", "agy", "minimax"], "card order")
         let three = try miniDecode(threeCardJSON)
-        expect(three.cards.count == 3 && three.card(.minimax) == nil, "three-card cache compatible")
+        expect(three.cards.count == 3 && three.card("minimax") == nil, "three-card cache compatible")
         let oldCache = QuotaPopoverViewController(now: { now })
         _ = oldCache.view
         oldCache.setLoading()
         oldCache.applyCache(three)
         oldCache.testLayout()
-        expect(oldCache.testMiniMaxStatus == "读取中…", "three-card cache shows MiniMax loading")
+        expect(oldCache.testStatus("minimax") == nil, "three-card cache shows only discovered cards")
         let brokenJSON = fourCardJSON
             .replacingOccurrences(of: "MINIMAX_DATA", with: #"{"groups":[{"id":"g","kind":"text","available":true,"windows":[{"id":"interval","durationSeconds":18000,"remainingPercent":101,"limitState":"limited"}]}]}"#)
         let broken = try miniDecode(brokenJSON)
-        expect(broken.cards.count == 3 && broken.card(.minimax) == nil, "broken fourth card isolated")
+        expect(broken.cards.count == 3 && broken.card("minimax") == nil, "broken fourth card isolated")
     } catch {
         fatalError("FAIL minimax cards: \(error)")
     }
@@ -233,23 +226,23 @@ func runMiniMaxQuotaTests() {
         controller.setLoading()
         controller.applyCache(four)
         controller.testLayout()
-        expect(controller.testMiniMaxStatus == "读取中…", "cached MiniMax waits for CLI")
+        expect(controller.testStatus("minimax") == "读取中…", "cached MiniMax waits for CLI")
         controller.setLoading()
-        let placeholder = try miniDecode(threeCardJSON)
+        let placeholder = try miniDecode(threeCardJSON.replacingOccurrences(of: "\n]}", with: ",{\"id\":\"minimax\",\"status\":\"unavailable\"}\n]}"))
         controller.apply(placeholder)
         controller.testLayout()
-        expect(controller.testMiniMaxStatus == "读取中…", "missing MiniMax stays loading")
+        expect(controller.testStatus("minimax") == "读取中…", "missing MiniMax stays loading")
         controller.apply(four)
         controller.testLayout()
-        expect(controller.testMiniMaxStatus == "可用", "verified MiniMax displays")
+        expect(controller.testStatus("minimax") == "可用", "verified MiniMax displays")
         expect(controller.testDocumentHeight > 200, "four-card document rendered")
         controller.setLoading()
         controller.apply(placeholder)
         controller.testLayout()
-        expect(controller.testMiniMaxStatus == "读取中…", "cleared placeholder does not restore old MiniMax")
+        expect(controller.testStatus("minimax") == "读取中…", "cleared placeholder does not restore old MiniMax")
         controller.finishRefreshing()
         controller.testLayout()
-        expect(controller.testMiniMaxStatus == "不可用", "finished placeholder shows unavailable")
+        expect(controller.testStatus("minimax") == "不可用", "finished placeholder shows unavailable")
     } catch {
         fatalError("FAIL minimax cache: \(error)")
     }
@@ -261,7 +254,7 @@ func runMiniMaxQuotaTests() {
         failed.setLoading()
         failed.showError("额度读取失败")
         failed.testLayout()
-        expect(failed.testMiniMaxStatus == "不可用", "failed refresh exits MiniMax loading")
+        expect(failed.cards.isEmpty, "failed discovery leaves the card list empty")
     }
 
     // 四卡尺寸/滚动/关闭停表。

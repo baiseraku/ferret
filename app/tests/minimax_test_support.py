@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from quota import cache, cli
+from quota_test_support import CARD_IDS
 
 NOW = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 STAMP = cache.rfc3339(NOW)
@@ -21,7 +22,9 @@ DAY = 24 * 3600 * 1000
 WEEK = 7 * 24 * 3600 * 1000
 MINI = {"groups": [{"id": "group-1", "kind": "text", "available": True,
                     "windows": [{"id": "interval", "durationSeconds": 18000,
-                                 "remainingPercent": 50, "limitState": "limited"}]}]}
+                                 "remainingPercent": 50, "limitState": "limited"},
+                                {"id": "weekly", "durationSeconds": 604800,
+                                 "remainingPercent": 70, "limitState": "limited"}]}]}
 DEEP = {"available": False, "balances": []}
 CODEX = {"plan": "plus", "sessionAccountVerified": None, "windows": [
     {"id": "primary", "durationSeconds": 18000,
@@ -81,10 +84,10 @@ class Base(unittest.TestCase):
             if status in ("fresh", "stale") else None)
 
     def collectors(self, status=None, error=None, card_ids=None):
-        status = status or {cid: "fresh" for cid in cache.CARD_IDS}
+        status = status or {cid: "fresh" for cid in CARD_IDS}
         return {cid: (lambda cid=cid: self.outcome(cid, status[cid],
                                                    error if status[cid] == "error" else None))
-                for cid in (card_ids or cache.CARD_IDS)}
+                for cid in (card_ids or CARD_IDS)}
 
     def run_cli(self, collectors, **kwargs):
         out, err = io.BytesIO(), io.BytesIO()

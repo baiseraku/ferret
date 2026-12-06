@@ -16,6 +16,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from quota import agy, cache, cli, codex, http_client
+from quota_test_support import CARD_IDS, write_fixture
 
 BASE = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 STAMP = cache.rfc3339(BASE)
@@ -54,7 +55,7 @@ def fresh(card_id, plan="plus"):
 
 def clean_collectors(plan="plus"):
     return {card_id: (lambda card_id=card_id: fresh(card_id, plan))
-            for card_id in cache.CARD_IDS}
+            for card_id in CARD_IDS}
 
 
 def card(card_id, data=None, error=None, plan="plus"):
@@ -120,7 +121,7 @@ class CodexTimeoutCliTests(Base):
         self.assertEqual(codex_card["status"], "stale")
         self.assertEqual(codex_card["source"], "codexSession")
         self.assertEqual(codex_card["errorCode"], "timeout")
-        self.assertTrue(codex_card["data"]["windows"])
+        self.assertTrue(codex_card["payload"]["windowGroups"][0]["windows"])
         self.assertLess(elapsed, 5.0)
         self.assertTrue(pidfile.exists())
         worker_pid = int(pidfile.read_text(encoding="utf-8"))
@@ -179,15 +180,15 @@ class CorruptCacheTests(Base):
         agy_bad["groups"][0]["label"] = MARKER
         agy_bad["groups"][0]["buckets"][0]["label"] = MARKER
         cards = [card("deepseek"), card("codex", codex_bad), card("agy", agy_bad)]
-        cache.write_snapshot(self.cache_path, self.snapshot(cards))
+        write_fixture(self.cache_path, self.snapshot(cards))
         cache.write_meta(self.cache_path, {"codex": {
             "fingerprint": codex.profile_fingerprint(self.home, self.env),
             "snapshotDigest": cache.snapshot_digest(self.cache_path)}})
         loaded = cache.load_snapshot(self.cache_path)
         self.assertIsNotNone(loaded)
-        labels = (loaded["cards"][1]["data"]["windows"][0]["label"],
-                  loaded["cards"][2]["data"]["groups"][0]["label"],
-                  loaded["cards"][2]["data"]["groups"][0]["buckets"][0]["label"])
+        labels = (loaded["cards"][1]["payload"]["windowGroups"][0]["windows"][0]["label"],
+                  loaded["cards"][2]["payload"]["windowGroups"][0]["label"],
+                  loaded["cards"][2]["payload"]["windowGroups"][0]["windows"][0]["label"])
         self.assertEqual(labels, ("5 小时", "Gemini", "周"))
         self.assertNotIn(MARKER, cache.serialize(loaded).decode("utf-8"))
 
@@ -196,7 +197,7 @@ class CorruptCacheTests(Base):
 
         out, err = io.BytesIO(), io.BytesIO()
         code = cli.run_read(now=BASE, cache_path=self.cache_path,
-                            collectors={cid: boom for cid in cache.CARD_IDS},
+                            collectors={cid: boom for cid in CARD_IDS},
                             stdout=out, stderr=err, home=self.home, env=self.env)
         self.assertEqual(code, 0)
         self.assertNotIn(MARKER, out.getvalue().decode("utf-8"))
@@ -213,7 +214,7 @@ class CorruptCacheTests(Base):
         bad_available = card("deepseek", {"available": 1, "balances": []})
         bad_id = data_for("codex")
         bad_id["windows"][0]["id"] = "BAD ID"
-        cache.write_snapshot(self.cache_path, self.snapshot(
+        write_fixture(self.cache_path, self.snapshot(
             [bad_available, card("codex", bad_id), card("agy")]))
         loaded = cache.load_snapshot(self.cache_path)
         self.assertIsNotNone(loaded)
@@ -226,7 +227,7 @@ class CorruptCacheTests(Base):
         bad_amount["balances"][0]["total"] = MARKER
         cards = [card("deepseek", bad_amount, error=MARKER),
                  card("codex", plan=MARKER), card("agy")]
-        cache.write_snapshot(self.cache_path, self.snapshot(cards))
+        write_fixture(self.cache_path, self.snapshot(cards))
         loaded = cache.load_snapshot(self.cache_path)
         self.assertIsNotNone(loaded)
         self.assertEqual(loaded["cards"][0]["status"], "unavailable")
@@ -239,7 +240,7 @@ class CorruptCacheTests(Base):
         self.assertNotIn(MARKER, out.getvalue().decode("utf-8"))
         self.assertNotIn(MARKER, self.cache_path.read_bytes().decode("utf-8"))
 
-        cache.write_snapshot(self.cache_path, self.snapshot(
+        write_fixture(self.cache_path, self.snapshot(
             [card("deepseek", error=MARKER), card("codex"), card("agy")], version=True))
         self.assertIsNone(cache.load_snapshot(self.cache_path))
         out = io.BytesIO()
@@ -260,7 +261,7 @@ class ProfileSwitchTests(Base):
         os.utime(other / "auth.json", (old, old))
         first_calls = []
         collectors = {cid: (lambda cid=cid: (first_calls.append(cid), fresh(cid))[1])
-                      for cid in cache.CARD_IDS}
+                      for cid in CARD_IDS}
         out = io.BytesIO()
         cli.run_read(now=BASE, cache_path=self.cache_path, collectors=collectors,
                      stdout=out, stderr=io.BytesIO(), home=self.home, env=self.env)
@@ -277,14 +278,14 @@ class ProfileSwitchTests(Base):
         def boom():
             raise AssertionError("cached card should not refresh")
 
-        second = {cid: (codex_task if cid == "codex" else boom) for cid in cache.CARD_IDS}
+        second = {cid: (codex_task if cid == "codex" else boom) for cid in CARD_IDS}
         out = io.BytesIO()
         cli.run_read(now=BASE, cache_path=self.cache_path, collectors=second,
                      stdout=out, stderr=io.BytesIO(), home=self.home,
                      env=dict(self.env, CODEX_HOME=str(other)))
         self.assertEqual(second_calls, ["codex"])
         final = json.loads(out.getvalue())
-        self.assertEqual(final["cards"][1]["data"]["plan"], "pro")
+        self.assertEqual(final["cards"][1]["plan"], "pro")
         self.assertEqual(cache.load_meta(self.cache_path)["codex"]["fingerprint"],
                          codex.profile_fingerprint(self.home,
                                                    dict(self.env, CODEX_HOME=str(other))))

@@ -1,12 +1,22 @@
-"""Claude-compatible and Antigravity hooks for the Ferret remote mirror plugin."""
+"""Apply the Ferret remote mirror policy through each Agent's Hook protocol."""
 
-from itertools import islice
+import argparse
+from itertools import chain
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shlex
+import stat
 import sys
+
+if __package__:
+    from .hook_protocols import absolute_path, decode, encode, registered_protocols
+else:
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from hook_protocols import absolute_path, decode, encode, registered_protocols
 
 
 SIMPLE_FLAGS = {"ls": "alAh1", "cat": "nb", "head": "", "tail": "", "wc": "lwmc", "stat": ""}
@@ -36,21 +46,51 @@ def contains(root, path):
     return root == path or root in path.parents
 
 
+def read_metadata(control_fd, name):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=control_fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError("Mirror marker must be a regular file")
+        raw = file.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Mirror marker exceeds 64 KiB")
+    data = json.loads(raw)
+    fields = ("id", "name", "serverName", "probeHost", "remotePath", "sandbox", "createdAt")
+    if type(data["version"]) is not int or data["version"] != 1:
+        raise ValueError("Unsupported mirror marker version")
+    if any(not isinstance(data[key], str) or not data[key] for key in fields):
+        raise ValueError("Incomplete mirror marker")
+    host = data["probeHost"]
+    remote_path = data["remotePath"]
+    if (not re.fullmatch(r"[A-Za-z0-9_.@:\[\]%-]+", host) or host.count("@") > 1
+            or host.startswith("-") or host.split("@")[-1].startswith("-")
+            or any(ord(character) < 32 for character in remote_path)
+            or remote_path != "/" + posixpath.normpath("/" + remote_path.lstrip("/")).lstrip("/")
+            or data["sandbox"] not in ("read-only", "workspace-write", "full-access")):
+        raise ValueError("Invalid mirror marker")
+    return {"version": 1, **{key: data[key] for key in fields}}
+
+
 def mirror_at(cwd):
-    current = cwd.resolve()
-    for directory in (current, *islice(current.parents, 12)):
-        control = directory / ".ferret"
-        meta = control / "meta.json"
-        if control.is_symlink() or meta.is_symlink() or not meta.is_file():
+    for directory in chain((cwd,), cwd.parents):
+        try:
+            fd = os.open(directory / ".ferret", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
             continue
         try:
-            info = json.loads(meta.read_text(encoding="utf-8"))
-            if (info["version"] == 1 and info["remotePath"].startswith("/")
-                    and all(isinstance(info[key], str) and info[key]
-                            for key in ("probeHost", "remotePath", "sandbox"))):
-                return directory, info
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            binding = read_metadata(fd, "binding.json")
+            legacy = read_metadata(fd, "meta.json")
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
             continue
+        finally:
+            os.close(fd)
+        if binding and legacy and binding != legacy:
+            continue
+        if binding or legacy:
+            return directory, binding or legacy
     return None
 
 
@@ -98,8 +138,6 @@ def is_t3_acp_mcp_call(command):
 
 
 def may_inspect(command, cwd, cache):
-    if command.partition("\n")[0].strip() == "# ferret-local-ok":
-        return True
     if is_t3_acp_mcp_call(command):
         return True
     if SHELL_SYNTAX.search(command) or "\0" in command:
@@ -139,10 +177,6 @@ def may_inspect(command, cwd, cache):
                and ((cwd / arg).is_file() or (cwd / arg).is_dir()) for arg in operands)
 
 
-def deny(reason):
-    return {"permissionDecision": "deny", "permissionDecisionReason": reason}
-
-
 def session_message(mirror, info):
     return (
         f"[Ferret Remote] 当前目录是远端镜像（目标 {info['probeHost']}:{info['remotePath']}，"
@@ -163,88 +197,80 @@ def protected_path(mirror, cache, target):
             and (not contains(cache, lexical) or not in_cache(cache, target) or resolved == cache))
 
 
-def guard(event, cwd, mirror, info, payload):
+def patch_paths(patch):
+    if not isinstance(patch, str):
+        return ()
+    lines = patch.strip().splitlines()
+    if not lines or lines[0] != "*** Begin Patch" or lines[-1] != "*** End Patch":
+        return ()
+    prefixes = ("*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: ")
+    return tuple(line[len(prefix):] for line in lines[1:-1]
+                 for prefix in prefixes if line.startswith(prefix))
+
+
+def pre_tool_reason(request, cwd, mirror):
     cache = mirror / "cache"
-    if event in ("SessionStart", "UserPromptSubmit"):
-        return {"additionalContext": session_message(mirror, info)}
-    if event != "PreToolUse":
-        return None
-    tool = payload.get("tool_name")
-    inputs = payload.get("tool_input")
-    if not isinstance(inputs, dict):
-        inputs = {}
-    if tool == "Bash":
-        command = inputs.get("command")
-        if not isinstance(command, str) or not may_inspect(command, cwd, cache):
-            return deny(f"请使用 remote_exec（workspace=\"{mirror}\"）运行远端命令。"
-                        f"本地 Bash 可查看 {cache}，在其中清理缓存或创建子目录，"
-                        "也可调用 T3 Code 的 acp-mcp-call 回退入口。")
-    if tool in ("Write", "Edit") and isinstance(inputs.get("file_path"), str):
-        target = cwd / inputs["file_path"]
-        if protected_path(mirror, cache, target):
-            remote = "remote_write" if tool == "Write" else "remote_edit"
-            return deny(f"请使用 {remote}（workspace=\"{mirror}\"）修改远端文件。本地文件仅可写入 {cache}。")
+    tool, inputs = request.tool, request.inputs
+    antigravity = request.client == "antigravity"
+    shell = {"antigravity": "run_command", "minimax": "bash"}.get(request.client, "Bash")
+    if tool == shell:
+        command = inputs.get("CommandLine") if antigravity else None
+        command = command or inputs.get("command")
+        workdir = inputs.get("Cwd" if antigravity else "workdir")
+        workdir = cwd if workdir in (None, "") else absolute_path(workdir)
+        if workdir is None or not isinstance(command, str) or not may_inspect(command, workdir, cache):
+            return (f"请使用 remote_exec（workspace=\"{mirror}\"）运行远端命令。"
+                    f"本地 {shell} 可查看 {cache}，在其中清理缓存或创建子目录，"
+                    "也可调用 T3 Code 的 acp-mcp-call 回退入口。")
+    write, edit = {"antigravity": ("write_file", "edit_file"), "minimax": ("write", "edit")}.get(
+        request.client, ("Write", "Edit"))
+    if tool in (write, edit):
+        path = inputs.get("file_path") or inputs.get("path")
+        if antigravity:
+            path = inputs.get("Path") or path or inputs.get("TargetFile")
+        if isinstance(path, str) and protected_path(mirror, cache, cwd / path):
+            remote = "remote_write" if tool == write else "remote_edit"
+            return f"请使用 {remote}（workspace=\"{mirror}\"）修改远端文件。本地文件仅可写入 {cache}。"
+    if request.client == "codex" and tool == "apply_patch":
+        paths = patch_paths(inputs.get("command"))
+        if not paths or any(not path.strip() or protected_path(mirror, cache, cwd / path)
+                            for path in paths):
+            return (f"请使用 remote_edit（workspace=\"{mirror}\"）修改远端文件。"
+                    f"apply_patch 需提供有效补丁，本地文件仅可写入 {cache}。")
     return None
 
 
-def antigravity_guard(payload):
-    roots = payload.get("workspacePaths")
-    cwd = Path(payload.get("cwd") or (roots[0] if isinstance(roots, list) and roots else None)
-               or os.getcwd()).resolve()
-    event = payload.get("hookEventName")
-    match = mirror_at(cwd)
-    if event == "SessionStart" and match:
-        return {"injectSteps": [{"systemMessage": {"systemMessage": session_message(*match)}}]}
-    if event != "PreToolUse":
-        return {}
-    allow = {"decision": "allow"}
-    tool_call = payload.get("toolCall")
-    if match is None or not isinstance(tool_call, dict):
-        return allow
-    mirror, _ = match
-    cache = mirror / "cache"
-    tool = tool_call.get("name")
-    args = tool_call.get("args")
-    if not isinstance(args, dict):
-        args = {}
-    if tool == "run_command":
-        command = args.get("CommandLine") or args.get("command")
-        workdir = args.get("Cwd") or cwd
-        if (not isinstance(workdir, (str, Path)) or not Path(workdir).is_absolute()
-                or not isinstance(command, str) or not may_inspect(command, Path(workdir), cache)):
-            reason = (f"请使用 ferret-remote MCP 的 remote_exec（workspace=\"{mirror}\"）运行远端命令。"
-                      f"本地 run_command 可查看 {cache}，在其中清理缓存或创建子目录，"
-                      "也可调用 T3 Code 的 acp-mcp-call 回退入口。")
-            return {"decision": "deny", "reason": reason}
-    if tool in ("write_file", "edit_file"):
-        path = args.get("Path") or args.get("path") or args.get("file_path") or args.get("TargetFile")
-        if isinstance(path, str) and protected_path(mirror, cache, cwd / path):
-            remote = "remote_write" if tool == "write_file" else "remote_edit"
-            reason = (f"请使用 ferret-remote MCP 的 {remote}（workspace=\"{mirror}\"）修改远端文件。"
-                      f"本地文件仅可写入 {cache}。")
-            return {"decision": "deny", "reason": reason}
-    return allow
+def evaluate(request):
+    if request.cwd is None:
+        return encode(request)
+    try:
+        cwd = request.cwd.resolve(strict=True)
+        match = mirror_at(cwd) if cwd.is_dir() else None
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+        return encode(request)
+    if match is None:
+        return encode(request)
+    mirror, info = match
+    if request.event == "PreToolUse":
+        return encode(request, reason=pre_tool_reason(request, cwd, mirror))
+    if request.event == "SessionStart" or (request.event == "UserPromptSubmit" and request.client != "antigravity"):
+        return encode(request, context=session_message(mirror, info))
+    return encode(request)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client", choices=registered_protocols())
+    options = parser.parse_args()
     try:
         payload = json.load(sys.stdin)
         if not isinstance(payload, dict):
             return
-        if (sys.argv[1:] == ["--client", "antigravity"]
-                or "hookEventName" in payload or "toolCall" in payload):
-            print(json.dumps(antigravity_guard(payload), ensure_ascii=True))
-            return
-        cwd = Path(payload.get("cwd") or os.getcwd())
-        event = payload.get("hook_event_name")
-        match = mirror_at(cwd)
-        if match is None:
-            return
-        result = guard(event, cwd.resolve(), *match, payload)
+        output = evaluate(decode(payload, options.client))
     except (OSError, RuntimeError, ValueError, TypeError):
         return
-    if result:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": event, **result}}, ensure_ascii=True))
+    if output is not None:
+        print(json.dumps(output, ensure_ascii=True))
 
 
 if __name__ == "__main__":

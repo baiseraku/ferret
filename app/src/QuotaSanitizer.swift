@@ -23,7 +23,7 @@ enum QuotaCacheSanitizer {
         return plans.contains(value) ? value : nil
     }
 
-    static func windowLabel(_ raw: String?, duration: Int?) -> String? {
+    static func legacyWindowLabel(duration: Int?) -> String? {
         switch duration {
         case 18_000: return "5 小时"
         case 604_800: return "周"
@@ -31,7 +31,7 @@ enum QuotaCacheSanitizer {
         }
     }
 
-    static func groupLabel(_ raw: String?) -> String? {
+    static func legacyGroupLabel(_ raw: String?) -> String? {
         let value = (raw ?? "").lowercased()
         if value.contains("gemini") { return "Gemini" }
         if value.contains("claude") || value.contains("gpt") { return "Claude/GPT" }
@@ -39,7 +39,8 @@ enum QuotaCacheSanitizer {
     }
 
     static func currency(_ raw: String?) -> String? {
-        guard let raw, ["CNY", "USD"].contains(raw) else { return nil }
+        guard let raw, raw.utf8.count == 3,
+              raw.utf8.allSatisfy({ (65...90).contains($0) }) else { return nil }
         return raw
     }
 
@@ -68,12 +69,30 @@ enum QuotaCacheSanitizer {
     }
 
     static func amount(_ raw: String?) -> String? {
-        guard let raw, !raw.isEmpty, raw.count <= 64,
-              raw.unicodeScalars.allSatisfy({ ($0.value >= 48 && $0.value <= 57) || $0.value == 46 }),
-              raw.range(of: #"^[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil,
-              let value = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")),
-              value.isFinite else { return nil }
+        guard let raw, raw.utf8.count <= 38,
+              raw.range(of: #"\A[0-9]+(?:\.[0-9]+)?\z"#, options: .regularExpression) != nil else { return nil }
         return raw
     }
-}
 
+    static func identifier(_ raw: String?) -> String? {
+        guard let raw, raw.range(of: #"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z"#,
+                                 options: .regularExpression) != nil, !containsToken(raw) else { return nil }
+        return raw
+    }
+
+    static func text(_ raw: String?) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespaces).isEmpty,
+              raw.range(of: #"\A[A-Za-z0-9\u3400-\u9fff ＋（）·×+()./%：:,_-]{1,120}\z"#,
+                        options: .regularExpression) != nil, !containsToken(raw) else { return nil }
+        return raw
+    }
+
+    private static func containsToken(_ text: String) -> Bool {
+        text.range(of: #"(?:\b(?:sk[-_]|eyJ|Bearer\b)|[A-Za-z0-9_-]{25}|://)"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    static func corrupt(_ decoder: Decoder) -> DecodingError {
+        .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "额度数据无效"))
+    }
+}

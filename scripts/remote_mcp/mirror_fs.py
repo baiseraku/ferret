@@ -9,6 +9,7 @@ import stat
 import tempfile
 
 from . import binding
+from .agents.config_io import absolute, directory
 
 
 @contextmanager
@@ -102,14 +103,19 @@ def clear_cache(path):
 
 
 def delete_mirror(path, detach=None):
-    workspace = binding.load_binding(path)
+    target = absolute(Path(path).expanduser())
+    with directory(target):
+        workspace = binding.load_binding(target)
     mirror = workspace.mirror_dir
     control = binding.real_child(mirror, ".ferret")
     with binding.directory_lock(control):
         if workspace != binding.load_binding(mirror):
             raise ValueError("Mirror binding changed before deletion")
         output = {"mirrorPath": str(mirror), "freedBytes": mirror_stats(mirror)["logicalBytes"]}
-        if detach is not None:
-            output["magpie"] = detach(mirror)
-        shutil.rmtree(mirror)
+        if detach is None:
+            shutil.rmtree(mirror)
+        else:
+            output["agentDetach"] = detach(mirror, lambda: shutil.rmtree(mirror))
+            if not output["agentDetach"]["ok"]:
+                return {"ok": False, "error": "镜像的 Agent 配置解绑失败。", "agentDetach": output["agentDetach"]}
     return output

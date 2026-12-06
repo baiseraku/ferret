@@ -1,11 +1,11 @@
 # Ferret
 
-Ferret 是一个 macOS 小工具，专注于三件事：
+Ferret 是一个 macOS 工具，支持以下操作。
 
 1. 管理远端工作区镜像（把远端目录同步到本机，供 Codex、Claude 等 Agent 使用）；
 2. 添加、编辑、删除 SSH 服务器记录；
 3. 展示本机网络代理是否通畅；
-4. 在菜单栏面板查看 DeepSeek、Codex 和 Antigravity 的额度状态。
+4. 在菜单栏面板查看 DeepSeek、Codex、Antigravity 和 MiniMax 的额度状态。
 
 界面瘦身之后，主窗口直接打开远端工作区；服务器只是工作区的绑定键，SSH 的 HostName、端口、用户名、密钥和跳板全部交给 OpenSSH 配置。
 
@@ -22,7 +22,9 @@ Ferret 是一个 macOS 小工具，专注于三件事：
 ### 远端工作区
 
 - 保留镜像根目录、按服务器筛选、新建远端镜像、打开目录、远端终端、刷新规则、清缓存和彻底删除。
-- 保留 Magpie 全局/项目范围与 MCP、Hook 注册操作。
+- “Agent 集成管理”直接管理本机 Agent 的 Ferret MCP 与 Hook。默认仅对镜像项目生效，也可按 Agent 明确选择全局。
+- Antigravity、Codex、MiniMax Code 和 ZCode 支持项目级配置。DSH 原生后端仅支持全局 MCP。界面按实际能力显示可选范围。
+- “同步镜像”重试项目配置。发现旧集成时，可从同一面板解绑旧 Magpie 注册。
 - 服务器列表为空时默认展示全部镜像，并禁用「新建远端镜像」。
 
 ### 本机网络代理
@@ -35,9 +37,9 @@ Ferret 是一个 macOS 小工具，专注于三件事：
 
 ### 状态栏额度面板
 
-- 左键菜单栏 Ferret 图标打开 336 pt 原生 `NSPopover`；右键弹出「刷新代理 / 打开主窗口 / 退出」。
+- 左键菜单栏 Ferret 图标打开 350 pt 原生 `NSPopover`；右键弹出「刷新代理 / 打开主窗口 / 退出」。
 - 面板顶部是刷新、打开主窗口、退出；下方两行显示当前服务器 SSH 和本机代理状态。
-- 三张固定小卡片：DeepSeek 官方余额（多币种）、Codex 额度窗口（会话快照单独标注）、Antigravity 模型组额度。
+- 四张额度卡显示 DeepSeek 官方余额、Codex 额度窗口、Antigravity 模型组额度和 MiniMax 周额度。
 - 打开时先显示内存或磁盘缓存，再后台执行 `python3 -B quota/cli.py read --stream`；刷新按钮强制重查。
 - 状态、进度、重置倒计时和错误短句都在卡片内显示；面板可见时每分钟更新倒计时，关闭即停。
 
@@ -46,9 +48,10 @@ Ferret 是一个 macOS 小工具，专注于三件事：
 | 组件 | 说明 |
 | --- | --- |
 | `app/` | Swift + AppKit 图形界面（`Ferret.app`） |
-| `scripts/remote_mcp/` | 工作区 CLI、远端 MCP 服务、绑定与缓存实现 |
-| `scripts/quota/` | 三路额度采集、缓存与 NDJSON 流式输出；随应用打包到 `Contents/Resources/quota/` |
-| `scripts/remote_plugin/` | Magpie 插件与工作区 hook |
+| `scripts/remote_mcp/` | 工作区 CLI、Agent 适配器、远端 MCP 服务、镜像绑定与缓存 |
+| `scripts/quota/` | 额度采集、缓存与 NDJSON 流式输出 |
+| `scripts/remote_plugin/` | 工作区 Hook 入口及客户端协议 |
+| [Agent 适配器开发文档](docs/AGENT_ADAPTERS.md) | 原生配置路径、CLI 契约、迁移规则及接入方法 |
 
 ## 构建、测试与安装
 
@@ -59,13 +62,14 @@ cd app
 ./scripts/install.sh    # 备份旧包后全包替换到 /Applications
 ```
 
-构建与测试共同链接 `Cocoa` 和 `Network`。应用包包含图标、`remote_mcp/`、`remote_plugin/` 和 `quota/`。
+构建与测试使用 macOS 13.0 部署目标和 `-warnings-as-errors`。应用包包含 Agent 适配器、Hook、额度采集和开发文档。测试用临时 HOME。浅深色离屏预览可通过 `/bin/bash app/tests/capture-liquid-glass.sh --offscreen` 生成。
 
 ## 配置
 
 配置文件位于 `~/Library/Application Support/Ferret/config.json`。
 
-- 兼容旧的 `servers`、`selected`、`workspaces`、`mirrorRoot`、`magpieScope`、端口和开关字段；代理设置是新增的 `proxyMode` / `proxyURL`。
+- `agentScope` 默认是 `project`。`agentIntegrations` 按 Agent ID 保存开关和范围。合法的旧 `magpieScope` 作为偏好读入，下次保存迁移。
+- 保留已有工作区、服务器、端口和代理配置的兼容读取。
 - 空的 `servers: []` 是合法状态；旧版单服务器配置只在缺少 `servers` 时尝试迁移。
 - 首次成功修改前会保留一次 `config.json.bak`。
 - 配置文件损坏时应用会明确报错并暂停保存，不会覆盖原文件。
@@ -77,7 +81,7 @@ Ferret 从不写 `~/.ssh/config`。旧版本可能安装过 `local.ferret.tunnel
 
 - 本机 OpenSSH 能免密登录，`~/.ssh/config` 里有对应别名或可直接使用 `user@host`；
 - 远端工作区目录可读写；
-- 需要 Magpie 集成时，服务器上已安装对应 CLI。
+- 需要 Agent 集成时，在打开镜像的本机安装对应 Agent，按 Agent 的要求审核项目和 Hook。
 
 ## 许可
 

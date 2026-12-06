@@ -12,6 +12,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from quota import cache, cli, codex, http_client, minimax
+from quota_test_support import CARD_IDS, QUOTAS
 
 from minimax_test_support import (
     Base, Fake, NOW, STAMP, KEY, OTHER, ORDINARY, START, FIVE_H, DAY, WEEK)
@@ -214,13 +215,13 @@ class CacheTests(Base):
         fixture = json.loads((REPO / "app/tests/fixtures/quota-v1-minimax.json")
                              .read_text(encoding="utf-8"))
         loaded = cache.load_snapshot_bytes(json.dumps(fixture).encode("utf-8"))
-        self.assertEqual([c["id"] for c in loaded["cards"]], list(cache.CARD_IDS))
-        self.assertEqual(loaded["cards"][3]["data"]["groups"][0]["kind"], "text")
+        self.assertEqual([c["id"] for c in loaded["cards"]], list(CARD_IDS))
+        self.assertEqual(loaded["cards"][3]["payload"]["windowGroups"][0]["windows"][0]["label"], "文本 · 周")
         old = json.loads((REPO / "app/tests/fixtures/quota-v1.json")
                          .read_text(encoding="utf-8"))
         loaded = cache.load_snapshot_bytes(json.dumps(old).encode("utf-8"))
         self.assertEqual(loaded["cards"][3]["status"], "unavailable")
-        self.assertIsNone(loaded["cards"][3]["data"])
+        self.assertIsNone(loaded["cards"][3]["payload"])
         for original, clean in zip(old["cards"], loaded["cards"][:3]):
             self.assertEqual(original["sampledAt"], clean["sampledAt"])
             self.assertEqual(original["checkedAt"], clean["checkedAt"])
@@ -243,7 +244,7 @@ class CacheTests(Base):
         bad["data"]["groups"][0]["windows"][0]["resetsAt"] = "not-a-date"
         loaded = cache.load_snapshot_bytes(cache.serialize({
             "schemaVersion": 1, "generatedAt": STAMP, "cards": [bad]}))
-        self.assertEqual({c["id"]: c for c in loaded["cards"]}["minimax"]["data"], None)
+        self.assertEqual({c["id"]: c for c in loaded["cards"]}["minimax"]["payload"], None)
 
     def test_ttl(self):
         card = {"id": "minimax", "status": "fresh", "sampledAt": STAMP}
@@ -264,7 +265,7 @@ class CliTests(Base):
                      cache.meta_path(self.cache_path).read_bytes()):
             self.assertNotIn(KEY.encode("utf-8"), blob)
         boom = {cid: (lambda: (_ for _ in ()).throw(AssertionError()))
-                for cid in cache.CARD_IDS}
+                for cid in CARD_IDS}
         code, out, _ = self.run_cli(boom)
         self.assertEqual(code, 0)
         self.assertTrue(all(c["fromCache"] for c in json.loads(out)["cards"]))
@@ -274,41 +275,41 @@ class CliTests(Base):
 
     def test_same_profile_error_stale_and_switch_clear(self):
         self.run_cli(self.collectors())
-        stale = self.collectors({cid: "fresh" for cid in cache.CARD_IDS})
+        stale = self.collectors({cid: "fresh" for cid in CARD_IDS})
         stale["minimax"] = lambda: self.outcome("minimax", "error", "network")
         code, out, _ = self.run_cli(stale, force=True)
         card = json.loads(out)["cards"][3]
         self.assertEqual((code, card["status"], card["errorCode"]), (0, "stale", "network"))
-        self.assertEqual(card["data"]["groups"][0]["kind"], "text")
+        self.assertEqual(card["payload"]["windowGroups"][0]["windows"][0]["label"], "文本 · 周")
 
         self.run_cli(self.collectors())
         self.env["MINIMAX_CODING_API_KEY"] = OTHER
-        cleared = self.collectors({cid: "fresh" for cid in cache.CARD_IDS})
+        cleared = self.collectors({cid: "fresh" for cid in CARD_IDS})
         cleared["minimax"] = lambda: self.outcome("minimax", "error", "network")
         code, out, _ = self.run_cli(cleared)
         card = json.loads(out)["cards"][3]
-        self.assertEqual((code, card["status"], card["data"]), (0, "error", None))
+        self.assertEqual((code, card["status"], card["payload"]), (0, "error", None))
 
         self.env["MINIMAX_CODING_API_KEY"] = KEY
         self.run_cli(self.collectors())
         self.env["MINIMAX_REGION"] = "global"
-        cleared = self.collectors({cid: "fresh" for cid in cache.CARD_IDS})
+        cleared = self.collectors({cid: "fresh" for cid in CARD_IDS})
         cleared["minimax"] = lambda: self.outcome("minimax", "error", "network")
         code, out, _ = self.run_cli(cleared)
-        self.assertIsNone(json.loads(out)["cards"][3]["data"])
+        self.assertIsNone(json.loads(out)["cards"][3]["payload"])
 
     def test_corrupt_meta_clears_and_three_card_migration(self):
         self.run_cli(self.collectors())
         cache.meta_path(self.cache_path).write_text("{bad", encoding="utf-8")
-        partial = self.collectors({cid: "fresh" for cid in cache.CARD_IDS})
+        partial = self.collectors({cid: "fresh" for cid in CARD_IDS})
         partial["minimax"] = lambda: self.outcome("minimax", "error", "network")
         code, out, _ = self.run_cli(partial)
-        self.assertIsNone(json.loads(out)["cards"][3]["data"])
+        self.assertIsNone(json.loads(out)["cards"][3]["payload"])
 
         self.run_cli(self.collectors())
         self.cache_path.write_bytes((REPO / "app/tests/fixtures/quota-v1.json").read_bytes())
         code, out, _ = self.run_cli(partial)
-        self.assertIsNone(json.loads(out)["cards"][3]["data"])
+        self.assertIsNone(json.loads(out)["cards"][3]["payload"])
 
         old = (REPO / "app/tests/fixtures/quota-v1.json").read_bytes()
         self.cache_path.write_bytes(old)
@@ -320,7 +321,7 @@ class CliTests(Base):
             {"minimax": lambda: (calls.append("minimax"), self.outcome("minimax"))[1]})
         self.assertEqual((code, calls), (0, ["minimax"]))
         final = json.loads(out)
-        self.assertEqual([c["id"] for c in final["cards"]], list(cache.CARD_IDS))
+        self.assertEqual([c["id"] for c in final["cards"]], list(CARD_IDS))
         self.assertEqual(final["cards"][3]["status"], "fresh")
 
     def test_inflight_old_minimax_stays_from_cache(self):
@@ -330,10 +331,10 @@ class CliTests(Base):
             time.sleep(0.4)
             return self.outcome("minimax")
         collectors = {cid: (lambda cid=cid: self.outcome(cid))
-                      for cid in cache.CARD_IDS[:3]}
+                      for cid in CARD_IDS[:3]}
         collectors["minimax"] = slow
         tags = []
-        with patch.dict(cli.SERVICE_TIMEOUT, {"minimax": 0.15}), \
+        with patch.object(type(QUOTAS["minimax"]), "quota_timeout", 0.15), \
                 patch.object(cli.procguard, "terminate_tag",
                              side_effect=lambda tag: tags.append(tag)):
             code, out, _ = self.run_cli(collectors, force=True, stream=True)
@@ -346,7 +347,7 @@ class CliTests(Base):
         self.assertEqual(tags, ["minimax"])
 
     def test_fourth_timeout_streams_and_only_reaps_minimax(self):
-        self.assertEqual(cli.SERVICE_TIMEOUT["minimax"], 13.0)
+        self.assertEqual(QUOTAS["minimax"].quota_timeout, 13.0)
 
         def slow():
             time.sleep(0.4)
@@ -355,7 +356,7 @@ class CliTests(Base):
                       "codex": lambda: self.outcome("codex"),
                       "agy": lambda: self.outcome("agy"), "minimax": slow}
         tags = []
-        with patch.dict(cli.SERVICE_TIMEOUT, {"minimax": 0.15}), \
+        with patch.object(type(QUOTAS["minimax"]), "quota_timeout", 0.15), \
                 patch.object(cli.procguard, "terminate_tag",
                              side_effect=lambda tag: tags.append(tag)):
             code, out, _ = self.run_cli(collectors, force=True, stream=True)

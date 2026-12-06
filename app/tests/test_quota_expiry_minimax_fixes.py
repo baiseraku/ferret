@@ -13,6 +13,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from quota import cache, cli, codex, http_client, minimax, minimax_auth
+from quota_test_support import CARD_IDS
 
 NOW = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 STAMP = cache.rfc3339(NOW)
@@ -238,7 +239,7 @@ class MiniMaxAuthTests(MiniMaxBase):
                 "deepseek": "deepseekOfficial", "codex": "codexUsage",
                 "agy": "agyUsage"}[card_id], sampled_at=STAMP, data=data)
         collectors = {cid: (lambda cid=cid: outcome(cid))
-                      for cid in cache.CARD_IDS[:3]}
+                      for cid in CARD_IDS[:3]}
         selected = patch.object(minimax, "select_credential",
                                 wraps=minimax.select_credential)
         with selected as selection, patch.object(
