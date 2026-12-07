@@ -40,7 +40,7 @@ class AntigravityAdapter(AgentAdapter):
         handler = {"type": "command", "command": self.hook_command(), "timeout": 10}
         value = {
             "SessionStart": [handler],
-            "PreToolUse": [{"matcher": "run_command|write_file|edit_file", "hooks": [handler]}],
+            "PreToolUse": [{"matcher": "write_file|edit_file", "hooks": [handler]}],
         }
         return JsonEntry(folder / "hooks.json", (), HOOK, value,
                          lambda entry: self._owns_named(entry, allow_old))
@@ -55,7 +55,7 @@ class AntigravityAdapter(AgentAdapter):
         handlers = list(start)
         for group in before:
             if (not isinstance(group, dict) or set(group) != {"matcher", "hooks"}
-                    or group["matcher"] != "run_command|write_file|edit_file"
+                    or group["matcher"] not in ("write_file|edit_file", "run_command|write_file|edit_file")
                     or not isinstance(group["hooks"], list) or not group["hooks"]):
                 return False
             handlers.extend(group["hooks"])

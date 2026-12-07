@@ -35,7 +35,7 @@ class ZCodeAdapter(AgentAdapter):
         handler = {"type": "process", "command": PYTHON, "args": self.hook_component.args()}
         groups = {
             "SessionStart": {"hooks": [handler]},
-            "PreToolUse": {"matcher": "Bash|Write|Edit", "hooks": [handler]},
+            "PreToolUse": {"matcher": "Write|Edit", "hooks": [handler]},
         }
         return JsonHookGroups(path, ("hooks", "events"), groups, self.hook_component.owns)
 

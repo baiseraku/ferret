@@ -3,9 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
-import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 from unittest.mock import patch
@@ -71,6 +69,9 @@ class HookProtocolTests(MirrorFixture):
                 self.assertEqual(self.hook(self.state, "PreToolUse", client=client,
                                            tool=("run_command", {"CommandLine": "pytest"})),
                                  {"decision": "allow"})
+                self.assertEqual(self.hook(self.state, "PreToolUse", client=client,
+                                           tool=("write_file", {"Path": str(self.state / "a.txt")})),
+                                 {"decision": "allow"})
 
     def test_session_start_uses_payload_workspace(self):
         workspace = self.create()
@@ -82,7 +83,7 @@ class HookProtocolTests(MirrorFixture):
             result = self.hook(process_dir, "SessionStart", client=True, **fields)
             message = result["injectSteps"][0]["systemMessage"]["systemMessage"]
             for expected in (f"probe:{self.remote}", workspace.sandbox,
-                             f'workspace="{mirror}"', str(workspace.cache_dir), "acp-mcp-call",
+                             f'workspace="{mirror}"', str(workspace.cache_dir), "remote_exec",
                              "remote_cache_pull", "localPaths", "localPath",
                              "remote_write", "remote_edit"):
                 self.assertIn(expected, message)
@@ -90,141 +91,32 @@ class HookProtocolTests(MirrorFixture):
         self.assertEqual(self.hook(process_dir, "SessionStart", cwd=str(self.state),
                                    workspacePaths=[str(mirror)]), {})
 
-    def test_run_command_uses_agent_cwd_and_cache_policy(self):
+    def test_local_shell_commands_are_not_blocked_in_mirror(self):
         workspace = self.create()
         mirror = workspace.mirror_dir
         (mirror / ".agents").mkdir()
-        for key, command, expected in (
-            ("CommandLine", "pytest", "deny"), ("CommandLine", "ls ..", "deny"),
-            ("CommandLine", "ls cache", "allow"), ("command", "ls cache", "allow"),
-            ("CommandLine", "# ferret-local-ok\npwd", "deny"),
-            ("CommandLine", "# ferret-local-ok\npython3 -V", "deny"),
-        ):
-            with self.subTest(command=command, key=key):
-                result = self.hook(mirror / ".agents", "PreToolUse", workspacePaths=[str(mirror)],
-                                   tool=("run_command", {key: command}))
-                self.assertEqual(result["decision"], expected)
-                if expected == "deny":
-                    self.assertIn(f'remote_exec（workspace="{mirror}"）', result["reason"])
-                    self.assertIn(str(workspace.cache_dir), result["reason"])
-                    self.assertIn("acp-mcp-call", result["reason"])
-                else:
-                    self.assertEqual(result, {"decision": "allow"})
-
-    def assert_command_policy(self, mirror, command, allowed):
-        with self.subTest(command=command, client="antigravity"):
-            result = self.hook(mirror, "PreToolUse", client=True, cwd=str(mirror),
-                               tool=("run_command", {"CommandLine": command}))
-            if allowed:
+        commands = (
+            "pytest",
+            "ls -lt cache",
+            "hc ls --table",
+            'hc run --bg --name review --cwd /tmp/work reviewer "check $HC_TERMINAL_ID"',
+            "hc ls | grep review",
+            "open cache/report.pdf",
+            "python3 -V",
+        )
+        for command in commands:
+            with self.subTest(command=command, client="antigravity"):
+                result = self.hook(mirror / ".agents", "PreToolUse", client=True,
+                                   workspacePaths=[str(mirror)],
+                                   tool=("run_command", {"CommandLine": command}))
                 self.assertEqual(result, {"decision": "allow"})
-            else:
-                self.assertEqual(result["decision"], "deny")
-                self.assertIn("acp-mcp-call", result["reason"])
-
-        with self.subTest(command=command, client="claude-compatible"):
-            payload = {"cwd": str(mirror), "hook_event_name": "PreToolUse", "tool_name": "Bash",
-                       "tool_input": {"command": command}}
-            result = subprocess.run([sys.executable, "-B", str(HOOK)], input=json.dumps(payload),
-                                    capture_output=True, text=True, check=True)
-            self.assertEqual(result.stderr, "")
-            if allowed:
+            with self.subTest(command=command, client="claude-compatible"):
+                payload = {"cwd": str(mirror), "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                           "tool_input": {"command": command}}
+                result = subprocess.run([sys.executable, "-B", str(HOOK)], input=json.dumps(payload),
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(result.stderr, "")
                 self.assertEqual(result.stdout, "")
-            else:
-                output = json.loads(result.stdout)["hookSpecificOutput"]
-                self.assertEqual(output["permissionDecision"], "deny")
-                self.assertIn("acp-mcp-call", output["permissionDecisionReason"])
-                self.assertIn(str(mirror / "cache"), output["permissionDecisionReason"])
-
-    def test_cache_cleanup_and_mkdir_policy(self):
-        workspace = self.create()
-        mirror, cache = workspace.mirror_dir, workspace.cache_dir
-        folder = cache / "folder"
-        folder.mkdir()
-        (cache / "a").touch()
-        (cache / "link").symlink_to(folder, target_is_directory=True)
-        (cache / "outside").symlink_to(self.state, target_is_directory=True)
-        for command in ("rm cache/a", "rm -rf cache/folder", "rm -f cache/missing",
-                        "rm -Rdv -- cache/folder cache/a", "mkdir -pv -- cache/new/nested",
-                        f"rm -rf {shlex.quote(str(cache / 'folder'))}"):
-            self.assert_command_policy(mirror, command, True)
-        for command in ("rm -rf cache", "rm -rf .", "rm -rf cache/..", "rm -rf cache/../AGENTS.md",
-                        "rm -rf cache/link", "rm -rf cache/link/nested", "rm cache/link/../a",
-                        "rm -rf cache/outside/file", "rm -rf cache/a; pwd", "rm -rf cache/*",
-                        "rm -rf cache/a .ferret", "rm -rf --", "rm -- ''", "rm -- -",
-                        "rm -i cache/a", "mkdir -p cache", "mkdir cache/link/nested",
-                        "mkdir -p cache/../outside"):
-            self.assert_command_policy(mirror, command, False)
-        symlink_cache = cache.with_name("cache-original")
-        cache.rename(symlink_cache)
-        cache.symlink_to(symlink_cache, target_is_directory=True)
-        self.assert_command_policy(mirror, "rm -rf cache/a", False)
-
-    def test_run_command_checks_explicit_working_directory(self):
-        workspace = self.create()
-        mirror, cache = workspace.mirror_dir, workspace.cache_dir
-        for workdir, command, decision in ((cache, "rm -f missing", "allow"),
-                                          (self.state, "rm -f cache/missing", "deny")):
-            with self.subTest(workdir=workdir):
-                result = self.hook(mirror, "PreToolUse", client=True, cwd=str(mirror),
-                                   tool=("run_command", {"CommandLine": command, "Cwd": str(workdir)}))
-                self.assertEqual(result["decision"], decision)
-
-    def test_t3_fallback_accepts_safe_shell_words(self):
-        mirror = self.create().mirror_dir
-        payload = shlex.quote(json.dumps({"task": "中文 '引号' $(id) \x60id\x60 $VAR ; | >"},
-                                         ensure_ascii=False))
-        with patch.dict(os.environ, {"T3_ACP_MCP_NODE": "/opt/T3 Code/node",
-                                     "T3_ACP_MCP_ENTRYPOINT": "/opt/T3 Code/cli.js"}):
-            for command in (
-                'ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" '
-                '${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call delegate_task '
-                + payload,
-                '"$T3_ACP_MCP_NODE" acp-mcp-call delegate_task ' + payload.replace("\"'\"", "\\'"),
-                "$T3_ACP_MCP_NODE acp-mcp-call orchestrator_capabilities {}",
-                '"${T3_ACP_MCP_NODE}" ${T3_ACP_MCP_ENTRYPOINT:+$T3_ACP_MCP_ENTRYPOINT}'
-                ' acp-mcp-call delegate_task "{}"',
-                '${T3_ACP_MCP_NODE} "${T3_ACP_MCP_ENTRYPOINT}"'
-                r' acp-mcp-call delegate_task "{\"task\":\"ok\"}"',
-                '"$T3_ACP_MCP_NODE" $T3_ACP_MCP_ENTRYPOINT acp-mcp-call delegate_task {}',
-                '"$T3_ACP_MCP_NODE" "$T3_ACP_MCP_ENTRYPOINT" acp-mcp-call delegate_task {}',
-                '"$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT} acp-mcp-call delegate_task {}',
-                """'/opt/T3 Code/node' "/opt/T3 Code/cli.js" acp-mcp-call delegate_task '{}'""",
-            ):
-                self.assert_command_policy(mirror, command, True)
-        with patch.dict(os.environ, {"T3_ACP_MCP_NODE": "/opt/t3/node",
-                                     "T3_ACP_MCP_ENTRYPOINT": "/opt/t3/cli.js"}):
-            self.assert_command_policy(mirror, "/opt/t3/node /opt/t3/cli.js acp-mcp-call delegate_task {}", True)
-
-    def test_t3_fallback_rejects_shell_syntax_and_invalid_arguments(self):
-        mirror = self.create().mirror_dir
-        prefix = '"$T3_ACP_MCP_NODE" acp-mcp-call delegate_task '
-        commands = [prefix + "'{}'" + suffix for suffix in (
-            "; pwd", " && ls", " || true", "|cat", " > /tmp/x", "\nid", " extra",
-            " # comment", " &", "\r\nid",
-        )]
-        commands.extend(prefix + argument for argument in (
-            r'"{\"task\":\"$(id)\"}"', r'"{\"task\":\"`id`\"}"',
-            r'"{\"task\":\"!x\"}"', '"{}"\n', "'not-json'", "'[]'", '"[]"',
-            """'{}'"$(id)" """, r"'{}'\$(id)", '"{"task":"ok"}"',
-        ))
-        commands.extend((
-            "ELECTRON_RUN_AS_NODE=1 /bin/sh acp-mcp-call delegate_task '{}'",
-            '"$T3_ACP_MCP_NODE" /tmp/other.js acp-mcp-call delegate_task {}',
-            '"$T3_ACP_MCP_NODE" acp-mcp-call delegate_task;pwd {}',
-            '"$T3_ACP_MCP_NODE" acp-mcp-call delegate$(id) {}',
-            '"$T3_ACP_MCP_NODE"\nacp-mcp-call delegate_task {}',
-            '"$T3_ACP_MCP_NODE" acp-mcp-call 1tool {}',
-            '"$T3_ACP_MCP_NODE" acp-mcp-call "delegate_task" {}',
-            'ELECTRON_RUN_AS_NODE=0 "$T3_ACP_MCP_NODE" acp-mcp-call delegate_task {}',
-            '"/opt/$(id)/node" acp-mcp-call delegate_task {}',
-        ))
-        with patch.dict(os.environ, {"T3_ACP_MCP_NODE": "/opt/$(id)/node",
-                                     "T3_ACP_MCP_ENTRYPOINT": "/opt/t3/cli.js"}):
-            for command in commands:
-                self.assert_command_policy(mirror, command, False)
-        for path in ("=node", "/opt/^node"):
-            with patch.dict(os.environ, {"T3_ACP_MCP_NODE": path}):
-                self.assert_command_policy(mirror, f"{path} acp-mcp-call delegate_task {{}}", False)
 
     def test_write_and_edit_protect_lexical_and_resolved_mirror_paths(self):
         workspace = self.create()

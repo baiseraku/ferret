@@ -120,15 +120,9 @@ class HookTests(MirrorFixture):
             result = self.hook(cached, event)
             self.assertIn(str(cached), result["additionalContext"])
             self.assertIn(f'workspace="{mirror}"', result["additionalContext"])
-        for command in ("ls -la", "ls cache; pwd", "cat cache/../../x", "cat cache/$(pwd)"):
+        for command in ("ls -la", "ls cache; pwd", "hc ls --table", "python3 -V"):
             with self.subTest(command=command):
-                result = self.hook(mirror, "PreToolUse", "Bash", command=command)
-                self.assertEqual(result["permissionDecision"], "deny")
-                self.assertIn("remote_exec", result["permissionDecisionReason"])
-        self.assertIsNone(self.hook(mirror, "PreToolUse", "Bash", command="ls -la cache"))
-        for command in ("pwd", "python3 -V"):
-            blocked = self.hook(mirror, "PreToolUse", "Bash", command=f"# ferret-local-ok\n{command}")
-            self.assertEqual(blocked["permissionDecision"], "deny")
+                self.assertIsNone(self.hook(mirror, "PreToolUse", "Bash", command=command))
         for tool, remote in (("Write", "remote_write"), ("Edit", "remote_edit")):
             decision = self.hook(mirror, "PreToolUse", tool, file_path=str(mirror / "new.txt"))
             self.assertEqual(decision["permissionDecision"], "deny")

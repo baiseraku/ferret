@@ -37,7 +37,7 @@ class CodexAdapter(AgentAdapter):
         folder = self._directory(scope, root)
         hooks = self.hook_component
         return JsonHookGroups(folder / "hooks.json", ("hooks",),
-                              hooks.groups("Bash|apply_patch"), hooks.owns)
+                              hooks.groups("apply_patch"), hooks.owns)
 
     def _check_inline_hook(self, transaction, scope, root, enabled, target):
         if enabled:

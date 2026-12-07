@@ -53,14 +53,15 @@ class AgentHookTests(unittest.TestCase):
         self.assertIn(tool, response["permissionDecisionReason"])
 
     def test_explicit_minimax_native_tools(self):
-        self.assert_denies(self.hook("minimax", "bash", command="ls .."), "remote_exec")
-        self.assertIsNone(self.hook("minimax", "bash", command="ls cache"))
+        self.assertIsNone(self.hook("minimax", "bash", command="ls .."))
+        self.assertIsNone(self.hook("minimax", "bash", command="hc ls --table"))
         self.assert_denies(self.hook("minimax", "write", path="AGENTS.md"), "remote_write")
         self.assert_denies(self.hook("minimax", "edit", file_path="AGENTS.md"), "remote_edit")
         self.assertIsNone(self.hook("minimax", "edit", file_path="cache/note.md"))
 
     def test_zcode_uses_native_envelope_with_both_field_spellings(self):
-        self.assert_denies(self.hook("zcode", "Bash", command="git status"), "remote_exec")
+        self.assertIsNone(self.hook("zcode", "Bash", command="git status"))
+        self.assertIsNone(self.hook("zcode", "Bash", command="hc wait --children all"))
         self.assert_denies(self.hook("zcode", "Edit", file_path="AGENTS.md"), "remote_edit")
         payload = {"cwd": str(self.mirror), "hookEventName": "PreToolUse",
                    "toolName": "Write", "toolInput": {"file_path": "AGENTS.md"}}
@@ -68,8 +69,8 @@ class AgentHookTests(unittest.TestCase):
         self.assert_denies(reply["hookSpecificOutput"], "remote_write")
 
     def test_codex_shell_and_apply_patch(self):
-        self.assert_denies(self.hook("codex", "Bash", workdir=str(self.root), command="ls cache"), "remote_exec")
-        self.assertIsNone(self.hook("codex", "Bash", workdir=str(self.cache), command="ls"))
+        self.assertIsNone(self.hook("codex", "Bash", workdir=str(self.root), command="ls cache"))
+        self.assertIsNone(self.hook("codex", "Bash", command='hc run --bg --name r reviewer "check $HC_TERMINAL_ID"'))
         patches = ("*** Update File: AGENTS.md\n@@\n-existing\n+replacement",
                    "*** Add File: cache/report.md\n+local\n*** Delete File: CLAUDE.md",
                    "*** Update File: cache/report.md\n*** Move to: moved.md\n@@\n-local\n+replacement")
@@ -104,21 +105,24 @@ class AgentHookTests(unittest.TestCase):
 
     def test_invalid_nested_marker_does_not_hide_mirror(self):
         nested = self.cache / ".ferret"
+        patch = "*** Begin Patch\n*** Update File: ../AGENTS.md\n@@\n-a\n+b\n*** End Patch"
         nested.write_text("not a directory")
-        self.assert_denies(self.hook("codex", "Bash", cwd=self.cache, command="python3 -V"), "remote_exec")
+        self.assert_denies(self.hook("codex", "apply_patch", cwd=self.cache, command=patch), "remote_edit")
         nested.unlink()
         nested.symlink_to(nested)
-        self.assert_denies(self.hook("codex", "Bash", cwd=self.cache, command="python3 -V"), "remote_exec")
+        self.assert_denies(self.hook("codex", "apply_patch", cwd=self.cache, command=patch), "remote_edit")
         nested.unlink()
         nested.mkdir()
         (nested / "binding.json").write_text("{")
-        self.assert_denies(self.hook("codex", "Bash", cwd=self.cache, command="python3 -V"), "remote_exec")
+        self.assert_denies(self.hook("codex", "apply_patch", cwd=self.cache, command=patch), "remote_edit")
 
     def test_mirror_guard_applies_at_any_depth(self):
         deep = self.cache.joinpath(*(["folder"] * 15))
         deep.mkdir(parents=True)
-        self.assert_denies(self.hook("codex", "Bash", cwd=deep, command="python3 -V"), "remote_exec")
-        self.assertIsNone(self.hook("codex", "Bash", cwd=deep, command="pwd"))
+        root_patch = f"*** Begin Patch\n*** Add File: {self.mirror / 'x.py'}\n+1\n*** End Patch"
+        cache_patch = "*** Begin Patch\n*** Add File: note.md\n+1\n*** End Patch"
+        self.assert_denies(self.hook("codex", "apply_patch", cwd=deep, command=root_patch), "remote_edit")
+        self.assertIsNone(self.hook("codex", "apply_patch", cwd=deep, command=cache_patch))
 
     def test_binding_symlink_does_not_read_target_or_fall_back(self):
         target = self.root / "outside"

@@ -68,6 +68,7 @@ class AgentAdapterTests(unittest.TestCase):
         self.assertEqual(after["local-check"], {"enabled": False})
         hook = after["ferret-remote-guard"]["SessionStart"][0]["command"]
         self.assertEqual(hook, adapter.hook_command())
+        self.assertEqual(after["ferret-remote-guard"]["PreToolUse"][0]["matcher"], "write_file|edit_file")
         self.assertFalse((self.mirror / ".agents/plugins").exists())
 
     def test_foreign_same_name_and_mixed_transaction_are_preserved(self):

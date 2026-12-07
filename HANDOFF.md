@@ -1,6 +1,6 @@
 # Ferret 交接记录
 
-最后更新 **2026-12-07 00:17:00 +08:00**
+最后更新 **2026-12-07 14:58:00 +08:00**
 
 ## 当前状态
 
@@ -13,6 +13,12 @@ Ferret 已完成精简改造，保留四块能力：远端工作区、服务器�
 - 代理状态支持 auto / tun / system / manual；主窗口可见且非休眠时每 30 秒刷新，隐藏、最小化或休眠时暂停。
 - 菜单栏左键打开 350 pt `NSPopover` 额度面板，显示 DeepSeek、Codex、Antigravity 和 MiniMax；右键为刷新代理 / 打开主窗口 / 随窗口隐藏 Dock 图标（默认开启）/ 退出。关闭、最小化或隐藏主窗口时自动切换 `.accessory` 隐藏程序坞图标，打开主窗口恢复 `.regular`。打开时先显缓存再后台 `read --stream`，刷新按钮强制重查；面板可见时每分钟更新倒计时。
 
+
+### 远端镜像 Hook 取消本地 Shell 拦截，仅保留写保护与启动提示（2026-12-07 14:58:00 +08:00）
+
+- **移除 Shell 拦截与精简守卫**：[hook_guard.py](scripts/remote_plugin/hooks/hook_guard.py)（6,757 B）取消 `PreToolUse` 对本地 shell（`run_command` / `Bash` / `bash`）的拦截，彻底放行 `hc`、本机技能与各类本地命令行工具；保留 `SessionStart` / `UserPromptSubmit` 远端镜像上下文提示，以及 `PreToolUse` 对镜像根目录（`cache/` 外）的写入/编辑/补丁保护（`write_file`/`edit_file`/`Write`/`Edit`/`write`/`edit`/`apply_patch`）。
+- **收窄各 Agent `PreToolUse` matcher**：更新 [hooks.json](scripts/remote_plugin/hooks/hooks.json)（`Write|Edit`）、[antigravity.py](scripts/remote_mcp/agents/antigravity.py)（`write_file|edit_file`，`_owns_named` 兼容旧版 `run_command|write_file|edit_file` 无冲突升级）、[codex.py](scripts/remote_mcp/agents/codex.py)（`apply_patch`）、[minimax.py](scripts/remote_mcp/agents/minimax.py)（`write|edit`）、[zcode.py](scripts/remote_mcp/agents/zcode.py)（`Write|Edit`），本地命令调用不再触发 hook 进程。
+- **测试与装包**：同步更新 [test_antigravity_hooks.py](app/tests/test_antigravity_hooks.py)、[test_agent_hook_protocols.py](app/tests/test_agent_hook_protocols.py)、[test_agent_adapters.py](app/tests/test_agent_adapters.py) 与 [test_remote_mcp_integration.py](app/tests/test_remote_mcp_integration.py)；全量 Swift 1,014 项检查与 Python 252 项测试验证通过，已重编并原子安装 `/Applications/Ferret.app`。
 
 ### 预览标注导出工具、右侧临时标注边栏与静默内置文档（2026-12-07 00:17:00 +08:00）
 
@@ -87,7 +93,7 @@ Ferret 已完成精简改造，保留四块能力：远端工作区、服务器�
 ## 未决与下一步
 
 1. **启用 `ferret-preview` MCP**：打开 Ferret 主窗口 → **Agent 集成管理**，为需要的 Agent（Antigravity / Codex / DSH / MiniMax / ZCode）打开右侧「文件预览 MCP」开关即可在所有本机与远端 CLI/TUI 对话中使用；也可右键顶部状态栏图标随时点击「打开文件预览」。
-2. **Git 提交与推送**：本轮 `ferret-preview` 预览系统、动态控制栏图标、预览标注工具与静默内置文档改动尚未提交到 GitHub（上一已推送备份基线为 `a400301`），实机体验满意后可按 `git-commit` 提交推送。
+2. **Git 提交与推送**：上一已推送基线为 `eb2967e`；本轮「取消远端镜像 Hook 的本地 Shell 拦截、收窄各 Agent matcher」改动及对应单测尚未提交到 GitHub，实机体验满意后可按 `git-commit` 提交推送。
 
 ## 历史
 

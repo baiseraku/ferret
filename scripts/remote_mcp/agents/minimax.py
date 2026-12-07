@@ -31,7 +31,7 @@ class MiniMaxAdapter(AgentAdapter):
     def _hook_target(self, scope, root, transaction):
         path = root / ".minimax/hooks.json" if scope == "project" else self._home() / "hooks.json"
         hooks = self.hook_component
-        return JsonHookGroups(path, ("hooks",), hooks.groups("bash|write|edit"), hooks.owns)
+        return JsonHookGroups(path, ("hooks",), hooks.groups("write|edit"), hooks.owns)
 
     def _ensure_hook_enabled(self, transaction, scope, root, enabled, target):
         if scope == "global" and enabled:
