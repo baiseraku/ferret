@@ -10,9 +10,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from scripts.codex_switch import login_flow
+from scripts.codex_switch import login_flow, vault
 
 
 CLI = Path(login_flow.__file__).with_name("cli.py")
@@ -110,12 +111,15 @@ class LoginTests(unittest.TestCase):
                         PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                         BROWSER=str(trap), TMPDIR=str(self.root), LANG="en_US.UTF-8")
 
-    def start(self, mode, timeout=15, binary=None):
+    def start(self, mode, timeout=15, binary=None, ident=None):
         env = dict(self.env, TEST_MODE=mode)
         if binary:
             env["FERRET_CODEX_BIN"] = binary
+        target = ["--id", ident] if ident is not None else ["--label", "工作"]
+        self.before = self.vault_files()
+        self.live = (self.home / "auth.json").read_bytes()
         self.proc = subprocess.Popen(
-            [sys.executable, "-B", str(CLI), "accounts", "login", "--label", "工作",
+            [sys.executable, "-B", str(CLI), "accounts", "login", *target,
              "--timeout", str(timeout)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=env, cwd=self.root, bufsize=0)
         self.addCleanup(self.close_process, self.proc)
@@ -154,7 +158,10 @@ class LoginTests(unittest.TestCase):
         self.assertTrue(url.scheme == "https" and url.netloc == "auth.openai.com" and bool(url.path))
         self.assertFalse((self.root / "browser-called").exists())
 
-    def finish(self, code=None):
+    def vault_files(self):
+        return {p: p.read_bytes() for p in self.vault.rglob("*") if p.is_file()}
+
+    def finish(self, code=None, renewed_active=False):
         result = self.event()
         self.assertEqual(result.get("event"), "completed")
         temp = self.root / "temporary"
@@ -168,8 +175,11 @@ class LoginTests(unittest.TestCase):
         if code:
             self.assertEqual(result["errorCode"], code)
             self.assertTrue(result["error"])
-            self.assertFalse(self.vault.exists())
-        self.assertEqual((self.home / "auth.json").read_bytes(), b"original")
+            self.assertEqual(self.vault_files(), self.before)
+            if not self.before:
+                self.assertFalse(self.vault.exists())
+        if not renewed_active:
+            self.assertEqual((self.home / "auth.json").read_bytes(), self.live)
         self.assertEqual(list(self.home.iterdir()), [self.home / "auth.json"])
         self.assertFalse((self.root / "browser-called").exists())
         return result
@@ -187,6 +197,106 @@ class LoginTests(unittest.TestCase):
         slot = self.vault / "snapshots" / (account["id"] + ".auth.json")
         self.assertEqual(stat.S_IMODE(slot.stat().st_mode), 0o600)
         self.assertTrue(json.loads(slot.read_bytes())["extra"]["future"])
+
+    def seed_account(self, workspace="example-workspace", active=False):
+        live = self.home / "auth.json"
+        def credentials(account):
+            return json.dumps(dict(tokens=dict(account_id=account, access_token="expired"))).encode()
+        live.write_bytes(credentials(workspace))
+        response = subprocess.check_output(
+            [sys.executable, "-B", str(CLI), "accounts", "enroll", "--label", "原名称"],
+            cwd=self.root, env=self.env)
+        row = json.loads(response)["account"]
+        if not active:
+            live.write_bytes(credentials("another-account"))
+        self.slot = self.vault / "snapshots" / (row["id"] + ".auth.json")
+        return row
+
+    def test_relogin(self):
+        row = self.seed_account()
+        self.start("success", ident=row["id"])
+        self.check_link()
+        self.assertEqual(self.vault_files(), self.before)
+        (self.root / "continue").touch()
+        updated = self.finish()["account"]
+        self.assertEqual(updated, dict(row, updatedAt=updated["updatedAt"]))
+        self.assertEqual(json.loads((self.vault / "accounts.json").read_bytes())["accounts"], [updated])
+        self.assertEqual(json.loads(self.slot.read_bytes())["tokens"]["access_token"], "fiction-access")
+        self.assertEqual(stat.S_IMODE(self.slot.stat().st_mode), 0o600)
+
+    def test_relogin_active(self):
+        row = self.seed_account(active=True)
+        self.start("success", ident=row["id"])
+        self.check_link()
+        (self.root / "continue").touch()
+        self.assertEqual(self.finish(renewed_active=True)["account"]["id"], row["id"])
+        self.assertNotEqual(self.slot.read_bytes(), self.live)
+        self.assertEqual((self.home / "auth.json").read_bytes(), self.slot.read_bytes())
+
+    def test_relogin_live_write_failed(self):
+        row = self.seed_account(active=True)
+        live = self.home / "auth.json"
+        original = live.read_bytes()
+        before = self.vault_files()
+        write = vault.write
+
+        def fail_live(path, data):
+            if path == live:
+                raise OSError("cannot save")
+            write(path, data)
+
+        with patch.dict(os.environ, self.env), patch.object(vault, "write", fail_live):
+            with vault.probe_vault() as store:
+                state = login_flow.target_state(store, row["id"])
+            with self.assertRaisesRegex(OSError, "cannot save"):
+                login_flow.renew(row["id"], state, original.replace(b"expired", b"renewed"))
+        self.assertEqual(live.read_bytes(), original)
+        self.assertEqual(self.vault_files(), before)
+
+    def test_relogin_missing_snapshot(self):
+        row = self.seed_account()
+        self.slot.unlink()
+        self.start("success", ident=row["id"])
+        self.check_link()
+        (self.root / "continue").touch()
+        self.assertEqual(self.finish()["account"]["id"], row["id"])
+        self.assertTrue(self.slot.is_file())
+
+    def test_relogin_wrong_identity(self):
+        row = self.seed_account("original-workspace")
+        self.start("success", ident=row["id"])
+        self.check_link()
+        (self.root / "continue").touch()
+        self.finish("account_mismatch")
+
+    def test_relogin_interrupted(self):
+        row = self.seed_account()
+        self.start("cancel", ident=row["id"])
+        self.check_link()
+        self.proc.terminate()
+        self.finish("canceled")
+
+    def test_relogin_concurrent_change(self):
+        row = self.seed_account(active=True)
+        self.start("success", ident=row["id"])
+        self.check_link()
+        self.live = self.live.replace(b"expired", b"rotated")
+        (self.home / "auth.json").write_bytes(self.live)
+        (self.root / "continue").touch()
+        self.finish("credentials_changed")
+
+    def test_relogin_removed_during_authorization(self):
+        row = self.seed_account()
+        # A previously active row stays protected until a new active account is registered.
+        subprocess.check_output([sys.executable, "-B", str(CLI), "accounts", "enroll", "--label", "当前"],
+                                cwd=self.root, env=self.env)
+        self.start("success", ident=row["id"])
+        self.check_link()
+        subprocess.check_output([sys.executable, "-B", str(CLI), "accounts", "remove", "--id", row["id"]],
+                                cwd=self.root, env=self.env)
+        self.before = self.vault_files()
+        (self.root / "continue").touch()
+        self.finish("account_not_found")
 
     def test_cancel_signals(self):
         for sig in (signal.SIGINT, signal.SIGTERM):

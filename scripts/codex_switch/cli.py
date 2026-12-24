@@ -44,7 +44,10 @@ def run(argv):
             sub.add_argument("--" + option, required=True)
         return sub
 
-    login = command(accounts, "login", lambda a: login_flow.login(a.label, a.timeout), "label")
+    login = command(accounts, "login", lambda a: login_flow.login(a.label, a.timeout, a.id))
+    target = login.add_mutually_exclusive_group(required=True)
+    target.add_argument("--label")
+    target.add_argument("--id")
     login.add_argument("--timeout", type=float, default=300)
     command(accounts, "pending", lambda a: vault.pending_status())
     command(accounts, "retry-pending", lambda a: vault.retry_pending())

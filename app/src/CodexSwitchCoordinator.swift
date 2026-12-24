@@ -163,7 +163,7 @@ final class CodexSwitchCoordinator {
         }
         guard !needsRefresh, !targetAccountId.isEmpty else { return finish("请刷新并选择目标账号。") }
         if quota?.accounts.first(where: { $0.id == targetAccountId })?.requiresEnrollment == true {
-            return finish("目标账号登录已过期，需重新登记。")
+            return finish("请在账号列表中点「重新登录」。")
         }
         if let quota, !quota.accounts.contains(where: { $0.id == targetAccountId && !$0.isActive }) {
             return finish("请选择其他已登记账号。")

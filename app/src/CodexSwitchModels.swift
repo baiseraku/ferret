@@ -86,6 +86,7 @@ struct CodexQuotaAccount: Codable {
 
     var requiresEnrollment: Bool {
         status == "auth_expired" || errorCode == "auth_expired" || errorCode == "auth_failed"
+            || errorCode == "invalid_auth"
     }
 }
 

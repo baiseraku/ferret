@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from . import vault
@@ -32,6 +33,10 @@ ERRORS = {
     "recovery_conflict": "上次切换的账号凭据发生变化，请先核对账号",
     "enroll_failed": "登录凭据未能保存到账号档案库",
     "vault_busy": "账号档案库正在使用，请稍后重新登录",
+    "account_not_found": "原账号已移除，请刷新账号列表",
+    "account_mismatch": "授权账号或工作区不匹配，请选择原账号",
+    "credentials_changed": "登录期间凭据已变化，请刷新账号列表",
+    "recovery_pending": "请先完成上次账号切换",
 }
 
 
@@ -62,6 +67,54 @@ def valid_link(value):
         return False
     return (url.scheme == "https" and url.netloc.lower() == "auth.openai.com"
             and url.path.startswith("/") and not url.fragment)
+
+
+class TargetState(NamedTuple):
+    key: str
+    snapshot: Optional[str]
+    live: Optional[str]
+
+
+def target_state(store, ident):
+    """Bind the request to one saved identity without locking during OAuth."""
+    row = store.find(ident)
+    saved = vault.read(store.slot(ident), optional=True, private=True)
+    live = store.live(optional=True)
+    active = store.current(live) == row
+    return TargetState(row["accountKey"], vault.digest(saved) if saved is not None else None,
+                       vault.digest(live) if active else None)
+
+
+def renew(ident, expected, raw):
+    with vault.open_vault() as store:
+        if target_state(store, ident) != expected:
+            raise vault.SwitchError("credentials_changed")
+        row = store.find(ident)
+        if store.current(raw) != row:
+            raise vault.SwitchError("account_mismatch")
+        slot = store.slot(ident)
+        previous = vault.read(slot, optional=True, private=True)
+        index = vault.read(store.index, private=True)
+        try:
+            store.capture(raw, activate=False)
+            # Switching away would overwrite the snapshot with the stale live
+            # credentials. Publish live last, only if Codex hasn't rotated them.
+            if expected.live is not None:
+                if vault.digest(store.live()) != expected.live:
+                    raise vault.SwitchError("credentials_changed")
+                vault.write(store.home / "auth.json", raw)
+            return row
+        except Exception:
+            # Roll back only our own writes while still holding the vault lock.
+            if vault.read(slot, optional=True, private=True) == raw:
+                if previous is None:
+                    slot.unlink()
+                    vault.sync_dir(store.slots)
+                else:
+                    vault.write(slot, previous)
+            if vault.read(store.index, private=True) != index:
+                vault.write(store.index, index)
+            raise
 
 
 class Login:
@@ -157,7 +210,7 @@ class Login:
         finally:
             proc.stdout.close()
 
-    def authorize(self, home, label):
+    def authorize(self, home, label, ident, expected):
         env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home), TMPDIR=str(home),
                    XDG_CONFIG_HOME=str(home), XDG_CACHE_HOME=str(home),
                    XDG_DATA_HOME=str(home), XDG_STATE_HOME=str(home))
@@ -198,11 +251,15 @@ class Login:
                     if params.get("success") is not True:
                         raise vault.SwitchError("login_failed")
                     try:
-                        vault.credentials(vault.read(home / "auth.json"))
-                        account = vault.enroll_current(label, codex_home=home, activate=False)["account"]
+                        raw = vault.read(home / "auth.json")
+                        vault.credentials(raw)
+                        self.check()
+                        if ident is None:
+                            account = vault.enroll_current(label, codex_home=home, activate=False)["account"]
+                        else:
+                            account = renew(ident, expected, raw)
                     except Exception as exc:
-                        if isinstance(exc, vault.SwitchError) and exc.code in (
-                                "vault_busy", "pending_other_home", "restart_pending", "recovery_conflict"):
+                        if isinstance(exc, vault.SwitchError) and exc.code in ERRORS:
                             raise
                         raise vault.SwitchError("enroll_failed") from None
                     return dict(event="completed", ok=True, account=account)
@@ -211,7 +268,7 @@ class Login:
                     self.cancel()
 
 
-def login(label, timeout=300):
+def login(label, timeout=300, ident=None):
     """Emit the URL immediately. Return the terminal event after secret cleanup."""
     if not math.isfinite(timeout) or timeout <= 0:
         return failure("invalid_timeout")
@@ -220,13 +277,18 @@ def login(label, timeout=300):
     try:
         for sig in (signal.SIGINT, signal.SIGTERM):
             handlers[sig] = signal.signal(sig, flow.stop)
-        label = vault.label_text(label)
+        expected = None
+        if ident is None:
+            label = vault.label_text(label)
+        else:
+            with vault.probe_vault() as store:
+                expected = target_state(store, ident)
         with tempfile.TemporaryDirectory(prefix="ferret-login-") as folder:
             home = Path(folder).resolve()
             home.chmod(0o700)
             vault.write(home / "config.toml", CONFIG)
             try:
-                return flow.authorize(home, label)
+                return flow.authorize(home, label, ident, expected)
             finally:
                 flow.shutdown()
     except vault.SwitchError as exc:

@@ -122,13 +122,24 @@ extension CodexAlertPanel {
             }
             let quotaText = makeLabel(amounts.joined(separator: "  "), color: Theme.mutedText, monospaced: true)
             quotaText.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            let current = coordinator.currentID.map { $0 == account.id } ?? account.isActive
+            let registered = !account.id.isEmpty && account.id != "__live__"
             let trailing: NSView
-            if coordinator.currentID.map({ $0 == account.id }) ?? account.isActive {
+            if registered && account.requiresEnrollment {
+                let button = makeTintButton("重新登录", target: self, action: #selector(reloginAccount(_:)),
+                                            fill: Theme.accentSoft, label: Theme.accent, height: 22, inset: 7,
+                                            tooltip: "在默认浏览器中重新登录 " + account.label)
+                button.setAccessibilityLabel("重新登录 " + account.label)
+                button.identifier = NSUserInterfaceItemIdentifier(account.id)
+                button.isEnabled = enroll.isEnabled
+                trailing = button
+                let reason = account.errorCode == "invalid_auth" ? "凭据无效" : "登录已过期"
+                quotaText.stringValue = (current ? "当前账号" : "") + reason
+                quotaText.textColor = Theme.menuOrange
+            } else if current {
                 trailing = BadgeView("当前", fill: Theme.accentSoft, color: Theme.accent)
-            } else if account.id == "__live__" || account.id.isEmpty {
+            } else if !registered {
                 trailing = BadgeView("未登记")
-            } else if account.requiresEnrollment {
-                trailing = BadgeView("需重新登记", fill: Theme.badSoft, color: Theme.bad)
             } else {
                 let button = makeTintButton("切换", target: self, action: #selector(switchToAccount(_:)),
                                             height: 22, inset: 7)
@@ -137,14 +148,13 @@ extension CodexAlertPanel {
                 trailing = button
             }
             var columns: [NSView] = [name, NSView(), quotaText, trailing]
-            if !account.id.isEmpty && account.id != "__live__" {
+            if registered {
                 let rename = makeIconButton("pencil", tooltip: "重命名 " + account.label, target: self,
                                             action: #selector(renameAccount(_:)), tint: .labelColor, size: 22)
                 rename.fill = Theme.hover
                 rename.identifier = NSUserInterfaceItemIdentifier(account.id)
                 rename.isEnabled = !coordinator.busy && !coordinator.pendingRecovery
                 columns.append(rename)
-                let current = coordinator.currentID.map { $0 == account.id } ?? account.isActive
                 let tip = current ? "请先切换到其他账号再删除" : "删除本地账号 " + account.label
                 let remove = makeIconButton("trash", tooltip: tip, target: self,
                                             action: #selector(removeAccount(_:)), tint: Theme.menuRed, size: 22)
@@ -154,7 +164,7 @@ extension CodexAlertPanel {
             }
             let row = workspaceHorizontal(columns, spacing: 6)
             row.setCustomSpacing(10, after: quotaText)
-            if let text = Self.nextLowReset(account.windows, now: now) {
+            if !account.requiresEnrollment, let text = Self.nextLowReset(account.windows, now: now) {
                 let hint = makeLabel(text, size: 11.5, color: Theme.menuOrange)
                 hint.alignment = .right
                 views.append(vertical([row, hint], spacing: 2))

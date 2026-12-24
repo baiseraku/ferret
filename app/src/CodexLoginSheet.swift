@@ -7,13 +7,15 @@ private struct CodexLoginEvent: Decodable {
     let errorCode: String?
 }
 
-/// 只展示授权地址。链接和进程输出都不写入配置或日志。
+/// 新账号手动复制链接，重新登录直接打开授权页。链接和进程输出都不写入配置或日志。
 final class CodexLoginController: NSObject, NSWindowDelegate {
     typealias Factory = (URL, [String]) throws -> QuotaProcessHandle
     var onCompleted: (() -> Void)?
     var onCancelled: (() -> Void)?
 
     private let factory: Factory
+    private let account: CodexQuotaAccount?
+    private let openPage: (URL) -> Bool
     private let writeLink: (String) -> Bool
     private var window: NSPanel?
     private var handle: QuotaProcessHandle?
@@ -26,18 +28,22 @@ final class CodexLoginController: NSObject, NSWindowDelegate {
     let nameField = NSTextField()
     let linkField = NSTextField()
     let status = makeLabel("", color: Theme.mutedText)
-    private(set) lazy var requestButton = makeTintButton("获取登录链接", target: self,
+    private(set) lazy var requestButton = makeTintButton(account == nil ? "获取登录链接" : "重新获取链接", target: self,
         action: #selector(requestLink), fill: Theme.primaryFill, label: .white, height: 30)
     private(set) lazy var copyButton = makeTintButton("复制链接", symbol: "doc.on.doc", target: self,
         action: #selector(copyLink), height: 30)
     private lazy var cancelButton = makeTintButton("取消", target: self, action: #selector(cancel))
     private lazy var linkRow = workspaceHorizontal([linkField, copyButton])
-    private lazy var hint = makeLabel("复制链接到浏览器完成授权",
+    private lazy var hint = makeLabel(account == nil ? "复制链接到浏览器完成授权" : "需要换浏览器？可复制链接，用原账号和工作区授权。",
                                       color: Theme.mutedText)
     private(set) lazy var content = buildContent()
 
-    init(factory: @escaping Factory = { ProcessQuotaHandle(executable: $0, arguments: $1) },
+    init(account: CodexQuotaAccount? = nil,
+         openPage: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
+         factory: @escaping Factory = { ProcessQuotaHandle(executable: $0, arguments: $1) },
          writeLink: @escaping (String) -> Bool = { CodexLoginController.copy($0, to: .general) }) {
+        self.account = account
+        self.openPage = openPage
         self.factory = factory
         self.writeLink = writeLink
         super.init()
@@ -45,26 +51,30 @@ final class CodexLoginController: NSObject, NSWindowDelegate {
 
     func show() {
         guard !closed else { return }
+        let firstShow = window == nil
         if window == nil {
             let panel = NSPanel(contentRect: content.bounds, styleMask: [.titled, .closable],
                                 backing: .buffered, defer: false)
-            panel.title = "登录新 Codex 账号"
+            panel.title = account == nil ? "登录新 Codex 账号" : "重新登录 Codex 账号"
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = false
             panel.contentView = content
             panel.delegate = self
-            panel.initialFirstResponder = nameField
+            if account == nil { panel.initialFirstResponder = nameField }
             panel.center()
             window = panel
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        if firstShow && account != nil { requestLink() }
     }
 
     private func buildContent() -> NSView {
         let canvas = AdaptiveView(frame: NSRect(x: 0, y: 0, width: 496, height: 218))
         canvas.fillColor = Theme.windowWash
         nameField.placeholderString = "例如：备号 1"
+        nameField.stringValue = account?.label ?? ""
+        nameField.isEditable = account == nil
         nameField.setAccessibilityLabel("账号名称")
         nameField.target = self
         nameField.action = #selector(requestLink)
@@ -124,7 +134,7 @@ final class CodexLoginController: NSObject, NSWindowDelegate {
         status.textColor = error ? Theme.bad : Theme.mutedText
         let ready = handle == nil && !cancelling && !closed
         requestButton.isEnabled = ready
-        nameField.isEnabled = ready
+        nameField.isEnabled = account != nil || ready
     }
 
     @objc func requestLink() {
@@ -140,8 +150,9 @@ final class CodexLoginController: NSObject, NSWindowDelegate {
         setLink(nil)
         buffer.removeAll()
         do {
+            let target = account.map { ["--id", $0.id] } ?? CodexSwitchClient.value("--label", label)
             let process = try factory(URL(fileURLWithPath: "/usr/bin/python3"),
-                                      ["-B", cli.path, "accounts", "login"] + CodexSwitchClient.value("--label", label))
+                                      ["-B", cli.path, "accounts", "login"] + target)
             handle = process
             process.onStdout = { [weak self] bytes in
                 DispatchQueue.main.async {
@@ -179,12 +190,17 @@ final class CodexLoginController: NSObject, NSWindowDelegate {
             case "auth_url":
                 guard linkField.stringValue.isEmpty, let link = event.authUrl,
                       let parts = URLComponents(string: link), parts.scheme?.lowercased() == "https",
-                      let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+                      parts.host?.lowercased() == "auth.openai.com", parts.user == nil, parts.password == nil,
+                      parts.port == nil, parts.fragment == nil, let url = parts.url,
                       !link.contains(where: { $0.isWhitespace || $0.isNewline }) else {
                     return fail("授权链接无效，请重新获取。", stop: true)
                 }
                 setLink(link)
-                setStatus("等待浏览器授权…")
+                if account != nil && !openPage(url) {
+                    setStatus("无法打开浏览器，请复制链接完成授权。", error: true)
+                } else {
+                    setStatus("等待浏览器授权…")
+                }
             case "completed":
                 if event.ok == true {
                     finish(success: true)
@@ -202,12 +218,16 @@ final class CodexLoginController: NSObject, NSWindowDelegate {
 
     private static func failureMessage(_ code: String?) -> String {
         switch code {
+        case "account_mismatch": return "账号或工作区不匹配，请用原账号重试。"
+        case "account_not_found": return "原账号已移除，请返回账号列表。"
+        case "credentials_changed": return "凭据已变化，请返回账号列表刷新。"
+        case "enroll_failed": return "无法保存登录凭据，请检查账号档案库后重试。"
         case "invalid_label": return "账号名称无效，请修改后重试。"
         case "timeout", "login_timeout": return "授权已超时，请重新获取链接。"
         case "pending_other_home": return "请先在原账号目录完成切换，再重新登录。"
         case "recovery_conflict": return "账号凭据发生变化，请先返回账号列表核对。"
         case "vault_busy": return "档案库正在使用，请稍后重试。"
-        case "restart_pending": return "请先返回账号列表修复后台服务。"
+        case "restart_pending", "recovery_pending": return "请先返回账号列表修复后台服务。"
         default: return "未能完成登录，请重新获取链接。"
         }
     }

@@ -22,6 +22,7 @@ final class CodexAlertPanel: NSObject, NSPopoverDelegate {
     private var preservingScroll = false
     private var panel: CodexNoticeWindow?
     private var login: CodexLoginController?
+    private let makeLogin: (CodexQuotaAccount?) -> CodexLoginController
     private weak var anchor: NSView?
     private(set) var alerts: [CodexLowAlert] = []
     private var scrollOffset: CGFloat = 0
@@ -36,8 +37,10 @@ final class CodexAlertPanel: NSObject, NSPopoverDelegate {
         below == true ? NSPoint(x: 0, y: 8) : NSPoint(x: -10, y: 0)
     }
 
-    init(coordinator: CodexSwitchCoordinator = CodexSwitchCoordinator()) {
+    init(coordinator: CodexSwitchCoordinator = CodexSwitchCoordinator(),
+         makeLogin: @escaping (CodexQuotaAccount?) -> CodexLoginController = { CodexLoginController(account: $0) }) {
         self.coordinator = coordinator
+        self.makeLogin = makeLogin
         super.init()
         coordinator.onChange = { [weak self] in
             guard let self, self.isExpanded else { return }
@@ -355,9 +358,18 @@ final class CodexAlertPanel: NSObject, NSPopoverDelegate {
         coordinator.quickSwitch(to: target) { [weak self] in self?.render() }
     }
 
-    @objc func loginAccount() {
-        guard login == nil, !coordinator.busy, !coordinator.pendingRecovery else { return }
-        let controller = CodexLoginController()
+    @objc func loginAccount() { presentLogin(nil) }
+
+    @objc func reloginAccount(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue,
+              let account = coordinator.registeredAccounts.first(where: { $0.id == id }),
+              account.requiresEnrollment else { return }
+        presentLogin(account)
+    }
+
+    private func presentLogin(_ account: CodexQuotaAccount?) {
+        guard login == nil, !editingName, !coordinator.busy, !coordinator.pendingRecovery else { return }
+        let controller = makeLogin(account)
         login = controller
         let restore: () -> Void = { [weak self, weak controller] in
             guard let self, let controller, self.login === controller else { return }

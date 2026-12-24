@@ -367,14 +367,14 @@ private func codexTestStrictSwitch() throws {
     coordinator.executeSwitch(to: "next", confirmedAllIdle: true)
     try codexWait { !coordinator.busy }
     try codexExpect(coordinator.rows["ta"] == .failed, "缺少会话 ID 不算恢复")
-    for code in ["auth_expired", "auth_failed", "status"] {
+    for code in ["auth_expired", "auth_failed", "invalid_auth", "status"] {
         mock.targetError = code == "status" ? nil : code
         mock.targetStatus = code == "status" ? "auth_expired" : "fresh"
         coordinator.refreshState()
         try codexWait { !coordinator.busy }
         let before = mock.calls.count
         coordinator.executeSwitch(to: "next", confirmedAllIdle: true)
-        try codexExpect(coordinator.message.contains("重新登记") && mock.calls.count == before, "拦截过期目标")
+        try codexExpect(coordinator.message.contains("重新登录") && mock.calls.count == before, "拦截过期目标")
     }
 }
 

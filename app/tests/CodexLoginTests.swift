@@ -54,9 +54,15 @@ private final class LoginFixture {
     var cancelled = 0
     var copiedLink: String?
     var writeAllowed = true
+    var account: CodexQuotaAccount?
+    var pages: [URL] = []
+    var canOpen = true
 
     lazy var login: CodexLoginController = {
-        let controller = CodexLoginController(factory: { [unowned self] executable, args in
+        let controller = CodexLoginController(account: account, openPage: { [unowned self] url in
+            pages.append(url)
+            return canOpen
+        }, factory: { [unowned self] executable, args in
             let process = LoginMockProcess()
             processes.append(process)
             command = [executable.path] + args
@@ -102,7 +108,7 @@ private func checkLoginLink() throws {
     try loginCheck(login.linkField.stringValue == LoginFixture.link && login.linkField.isSelectable
         && !login.linkField.isEditable && !login.copyButton.isHiddenOrHasHiddenAncestor,
         "授权链接应为可选中的只读文本")
-    try loginCheck(fixture.copiedLink == nil, "收到链接不应自动复制")
+    try loginCheck(fixture.copiedLink == nil && fixture.pages.isEmpty, "新账号不自动复制或打开浏览器")
     fixture.writeAllowed = false
     login.copyButton.performClick(nil)
     try loginCheck(login.status.stringValue.contains("复制失败") && fixture.copiedLink == nil,
@@ -186,6 +192,59 @@ private func checkLoginPasteboard() throws {
         && board.string(forType: .string) == LoginFixture.link, "独立剪贴板应保留完整链接")
 }
 
+private func checkRelogin() throws {
+    let mock = CodexMockCLI()
+    mock.targetError = "auth_expired"
+    let coordinator = CodexSwitchCoordinator(client: mock.client())
+    let fixture = LoginFixture()
+    let panel = CodexAlertPanel(coordinator: coordinator) { account in
+        fixture.account = account
+        return fixture.login
+    }
+    defer { panel.close(animated: false) }
+    func buttons() -> [NSButton] {
+        panel.details().flatMap { uiDescendants($0) }.compactMap { $0 as? NSButton }
+            .filter { $0.title == "重新登录" }
+    }
+    coordinator.refreshState()
+    try loginWait("加载过期账号") { !coordinator.busy }
+    let actions = buttons()
+    try loginCheck(actions.count == 1 && actions.first?.identifier?.rawValue == "next", "过期行应显示重新登录")
+    actions[0].performClick(nil)
+    try loginCheck(fixture.command.suffix(4) == ["accounts", "login", "--id", "next"]
+        && fixture.login.nameField.stringValue == "另一个" && !fixture.login.nameField.isEditable,
+        "重新登录应绑定原 ID 并锁定名称")
+    actions[0].performClick(nil)
+    fixture.login.show()
+    try loginCheck(fixture.processes.count == 1, "重复点击或聚焦不得再次发起授权")
+    let first = fixture.processes[0]
+    first.emit(LoginFixture.urlLine)
+    try loginWait("自动打开官方授权页") { fixture.pages.first?.absoluteString == LoginFixture.link }
+    first.emit(#"{"event":"completed","ok":false,"errorCode":"account_mismatch"}"# + "\n")
+    try loginWait("账号不符时应能重试") { fixture.login.requestButton.isEnabled }
+    try loginCheck(fixture.login.status.stringValue.contains("不匹配") && !fixture.login.copyButton.isEnabled,
+                   "身份不符时应清除旧链接并提示")
+    fixture.canOpen = false
+    fixture.login.requestButton.performClick(nil)
+    fixture.processes.last?.emit(LoginFixture.urlLine)
+    try loginWait("浏览器不可用时应允许复制") { fixture.login.copyButton.isEnabled && fixture.pages.count == 2 }
+    try loginCheck(fixture.login.status.stringValue.contains("复制"), "应提示手动复制")
+    mock.targetError = nil
+    mock.accountStatus = "auth_expired"
+    fixture.processes.last?.emit(LoginFixture.success + "\n")
+    try loginWait("成功后刷新，当前账号也可以续登") {
+        !coordinator.busy && buttons().first?.identifier?.rawValue == "current"
+    }
+    mock.pending = true
+    coordinator.refreshState()
+    try loginWait("加载切号恢复状态") { !coordinator.busy }
+    try loginCheck(buttons().first?.isEnabled == false, "待修复时不可重新登录")
+    mock.live = true
+    coordinator.refreshState()
+    try loginWait("加载未登记账号") { !coordinator.busy }
+    try loginCheck(buttons().isEmpty, "未登记账号没有续登入口")
+}
+
 func runCodexLoginTests() throws {
     _ = NSApplication.shared
     try checkLoginLink()
@@ -193,6 +252,7 @@ func runCodexLoginTests() throws {
     try checkLoginCancellation()
     try checkLoginRetry()
     try checkLoginFailures()
+    try checkRelogin()
 }
 
 #if FERRET_LOGIN_STANDALONE
