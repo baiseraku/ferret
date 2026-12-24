@@ -224,3 +224,51 @@ class LaunchTests(unittest.TestCase):
         args = self.calls[-1][1]
         self.assertEqual(args[args.index("--cwd") + 1], str(Path.cwd()))
         self.assertNotIn("remote_info", args[-1])
+
+
+class ManagedSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        launch._SNAPSHOT = (0.0, None)
+
+    def tearDown(self):
+        launch._SNAPSHOT = (0.0, None)
+
+    def test_managed_shares_snapshot_across_concurrent_calls(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import time
+
+        rows = {
+            f"t{i}": dict(address=f"t{i}", parent="t1", state="live", foreground=dict(pid=100 + i))
+            for i in range(2, 6)
+        }
+        instances = [
+            dict(agent="codex", herdrAddress="t2", state="running", launcherPid=102, childPid=202,
+                 sleeping=False, helperOptions=dict(effort="high")),
+            dict(agent="codex", herdrAddress="t3", state="running", launcherPid=103, childPid=203,
+                 sleeping=False, helperOptions=dict(effort="low")),
+            dict(agent="codex", herdrAddress="t4", state="paused", launcherPid=104, childPid=0,
+                 sleeping=True, helperOptions=dict(effort="high")),
+            dict(agent="codex", herdrAddress="t5", state="running", launcherPid=105, childPid=205,
+                 sleeping=False, helperOptions=dict(effort="high")),
+        ]
+
+        def fake_hc(verb, addr, *args, **kwargs):
+            return rows[addr]
+
+        with patch.object(launch, "hc", side_effect=fake_hc), \
+             patch("codex_switch.studio_client.list_instances", return_value=instances) as list_mock, \
+             patch("codex_switch.studio_client._not_exited", return_value=True):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futures = [
+                    pool.submit(launch.managed, f"t{i}", "t1", "codex", {"effort": "high"}, False)
+                    for i in range(2, 6)
+                ]
+                results = [f.result() for f in futures]
+            self.assertEqual(results, [True, False, False, True])
+            self.assertEqual(list_mock.call_count, 1)
+
+            # Force snapshot expiry and verify it refreshes on the next call.
+            ts, cached = launch._SNAPSHOT
+            launch._SNAPSHOT = (time.monotonic() - launch._SNAPSHOT_TTL - 0.1, cached)
+            self.assertTrue(launch.managed("t2", "t1", "codex", {"effort": "high"}, False))
+            self.assertEqual(list_mock.call_count, 2)

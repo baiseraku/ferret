@@ -40,6 +40,7 @@ def skill_file(tx, path, source, enabled, *, preserve_custom=False):
             "ba09f1cdf684ececc4aeb55976b8b32160d0d78bc89aebbfc82fc0f3f6d3e37f",
             "2944b19d7c204a66ce7cb498e5541b1940f50e893a5e36bdcc19d1c28d631566",
             "e897625709416b69636123e90ebcf085883f2b6ca6ce19cf05fdaa50add1eb23",
+            "442db01cc1ace69a0913f3b47562287be6bff9ef1c01a23163688d621e947e5f",
         },
         "scripts/install.py": {
             "29cca438d49b69713814cd59918caea9f1bec5bf2ad0bbfb7ffbcdec058e284f",

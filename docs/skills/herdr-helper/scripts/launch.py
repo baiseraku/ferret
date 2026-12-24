@@ -6,7 +6,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
+
+_SNAPSHOT_LOCK = threading.Lock()
+_SNAPSHOT = (0.0, None)
+_SNAPSHOT_TTL = 0.15
 
 HC = Path.home() / ".local/bin/hc"
 RESOURCES = Path("/Applications/Ferret.app/Contents/Resources")
@@ -32,6 +37,18 @@ def verify_templates(jobs, existing):
             raise ValueError(f"{agent} 未配置 Studio 启动器，请运行 scripts/install.py")
 
 
+def _instances_snapshot(studio_client):
+    global _SNAPSHOT
+    with _SNAPSHOT_LOCK:
+        now = time.monotonic()
+        ts, rows = _SNAPSHOT
+        if rows is not None and now - ts < _SNAPSHOT_TTL:
+            return rows
+        rows = studio_client.list_instances()
+        _SNAPSHOT = (time.monotonic(), rows)
+        return rows
+
+
 def managed(address, parent, agent, expected, wait=False):
     from codex_switch import studio_client
     timeout = 10 if expected.get("require_mcp") else 4
@@ -43,7 +60,7 @@ def managed(address, parent, agent, expected, wait=False):
             return False
         pid = (row.get("foreground") or {}).get("pid")
         if isinstance(pid, int) and not isinstance(pid, bool) and pid >= 2:
-            reply = studio_client.verify(agent, address, pid, expected)
+            reply = studio_client.match_instance(_instances_snapshot(studio_client), agent, address, pid, expected)
             if reply.get("verified") and not reply.get("sleeping"):
                 return True
         if time.monotonic() >= deadline:
