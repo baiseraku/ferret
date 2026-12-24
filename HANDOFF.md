@@ -1,48 +1,24 @@
 # Ferret 交接记录
 
-最后更新 **2026-12-24 12:39:40 +08:00**
+最后更新 **2026-12-25 00:46:40 +08:00**
 
 ## 当前状态
+
+- **2026-12-25 00:46:40 +08:00** 已本地提交休眠 4517fcb、共享进度板 35f586d、Herdr 编号管理 46a32ef。配套 herdr-studio 180c5f9 已包含 AGY 收件箱修复 87a9310。未推送。执行 `git log -4 --oneline` 核对，测试及安装证据见下。
+
+- **2026-12-25 00:43:10 +08:00** 对话休眠已安装验签，未提交。接手运行 `cd /Users/seraku/Documents/DSH/ferret && /usr/bin/python3 -B -m unittest app.tests.test_dormancy`。scripts/codex_switch/dormancy.py:1 桥接 Studio 与三种启动器，sessions.py 排除切号，agent_supervisor.py、agent_history.py 核对 agy 锁与 mcode 历史。新增 ~/.minimax/hooks.json 的 SessionStart，mcode_session.py --install 已验证幂等。见 docs/HARNESS_RESTART.md 和 ../herdr-studio/SLEEP.md。安装前备份 app/.cache/backup/Ferret.app-20261225-003818，修复 mcode 提示符双空格前备份同目录 004231。Swift 全过，Python 459 项含 1 跳过，见 log/sleep-suite.log。修复后 5 项回归及真实 mcode 在独立 Core 的原地址休眠唤醒通过（模拟后台窗口，历史标题和原回复均恢复），见 log/sleep-cycle2.log、log/sleep-real-{core,mcode}.log。只读检查 7 个 Codex 有 6 个符合，1 个在忙。未手动暂停日常 Core 的对话。旧 agy/mcode 下次从新版 Herdr 入口启动才可休眠。真实 agy 与 Codex 的休眠仅模拟测试，若需实测，请用隔离会话对照历史 ID。
+
+- **2026-12-25 00:24:03 +08:00** 设置新增「Herdr」标签页（Herdr 对话编号重置与活跃对话记录），已构建安装验签，未提交，未重启本机运行中的 `herdr-core` 或 Ferret 进程。接手执行 `cd /Users/seraku/Documents/DSH/ferret && bash app/scripts/test.sh`。后端 [herdr_ids.py](scripts/codex_mcp/herdr_ids.py)（19,410 B）实现首位 `1-9` + 30 进制编解码、活跃对话持久化（`~/Library/Application Support/Ferret/herdr-id-reset.json`）及自动跳过全部现存/在线/文档引用编号（最小连续空档 256）；在线重置需确认后走 `server.stop` → 重读 `terminals.json` 复算 → 备份到 `herdr-terminals-backup.json` 并原子写回 → `herdr-core --json server start`（清除 `NO_COLOR`）并检测竞态。入口 [dashboard.py](scripts/codex_mcp/dashboard.py:97) 不限协作模式；UI [HerdrIDPreferences.swift](app/src/HerdrIDPreferences.swift) 挂在 [AgentManagementView.swift](app/src/AgentManagementView.swift) 第 4 标签，[build.sh](app/scripts/build.sh) 与 [install.sh](app/scripts/install.sh) 已校验打包。Swift 全过（含 `Herdr ID preferences UI`），Python 454 项通过、跳过 1 项（含独立 `/tmp` session 的真实 `herdr-core` 重置集成测试）；已装包只读探测本机 Core 正常（`t4j90` → `t1`，`safeRunway=103797`，`activeCount=8`，`occupiedCount=21`）。安装备份 `app/.cache/backup/Ferret.app-20261225-002356`，日志见 `log/herdr-id-{tests,build,install}.log`。重开 Ferret 即可看到新标签页；实机在线重置待用户确认后手动触发。
+
+- **2026-12-25 00:01:10 +08:00** Ferret 已安装验签并正常重启，Herdr Core 在线，未提交。接手执行 `bash app/scripts/test.sh`。app/src/HelperDashboard.swift:15 和 ProgressBoard.swift:1 在原图区域切换「时间线 / 共享信息板」，保留时间线位置、收件人和草稿。scripts/codex_mcp/dashboard_boards.py:1 按当前成员选板，允许单独切换主 Agent，只读且自动刷新。安装前备份 app/.cache/backup/Ferret.app-20261225-000019。沙箱预览受 WindowServer 限制，已在隔离目录重跑 Swift 通过，深浅双色两尺寸预览见 .cache/board-ui/board-window-*.png。Python 447 项跳过 1 项，其余通过。实机仅验证读板，用模拟 Core 核对 MCP、CLI 到协作页和双主隔离，见 log/board-ui-{swift,tests,installed}.log。
+
+- **2026-12-24 23:43:58 +08:00** 共享进度板已安装验签，未提交。接手执行 `/usr/bin/python3 -B -m unittest discover -s app/tests -p test_progress_board.py`。scripts/codex_mcp/board.py:1 每板独立读写锁和原子替换，UTF-8 JSON 限 5,000 字节，移除最早整条，单条超限拒绝。herdr_board.py 核对在线主终端、启动器和直属关系。桌面端 codex_board 与 ferret_board 按项目、主会话和组号隔离，缺标识仅限独立连接。已同步 Herdr 技能，未重启，旧会话可用命令行。备份 app/.cache/backup/Ferret.app-20261224-234329。Swift 通过，Python 445 项跳过 1 项，专项 57 项通过。16 进程和 750 次混合读写通过。实机读板，写入在模拟 Core、桌面端模拟模型上验证。见 log/board-{tests,focused,installed}.log。
 
 - **2026-12-24 12:39:40 +08:00** 本次发布从 058f010 起，0e8ced0 收录账号切换、协作、预览与镜像更新，重新登录修复单独提交。git log -2 --oneline 查看两项。暂存区导出到 .cache/rp 复测，见 log/relogin-staged-{tests,build}.log。
 
 - **2026-12-24 12:34:53 +08:00** app/src/CodexAlertCards.swift:129、CodexAlertPanel.swift:363 为过期或凭据无效的已登记账号提供「重新登录」，默认浏览器打开授权页，也可复制链接。scripts/codex_switch/login_flow.py:88 在库锁内复核原 ID、身份和凭据变化，当前账号同时更新使用中的凭据。已安装验签，备份 app/.cache/backup/Ferret.app-20261224-123318。旧进程已退出，重启脚本等待超时后用 open -g 启动新版，服务正常，4 账号中 1 备用待本人授权。随包包含 12 月 22 日已同步的 Herdr 启动器修复。bash app/scripts/test.sh 的 Swift 通过，Python 437 项跳过 1 项，其余通过。另跑 13 项登录测试全过，真实 Codex 获取链接后取消，完成授权用模拟账号，见 log/relogin-{tests,installed,python}.log。
 
-- **2026-12-22 14:23:32 +08:00** scripts/remote_mcp/remote_ops.py:91 预览关闭时停止写后自动缓存，保留手动拉取。展示指令移至 ferret-preview 技能，已更新启动 Hook 和 4 个本机镜像的 8 份规则及远端技能。当前关闭，旧 MCP 会话需重开。安装验签备份 20261222-142323，71 项测试通过，见 log/preview-cache-tests.log。
-
-- **2026-12-22 14:12:34 +08:00** app/src/AgentManagementView.swift:110 统一预览开关，scripts/remote_mcp/agents/preview_component.py:18 同一事务调整预览 MCP 和共享 ferret-preview 技能，冲突时保留原配置。技能库不再单装预览。已验签安装重启，备份 20261222-141039。实机开启 Codex、agy、MiniMax、ZCode，DSH 未安装，重开 Agent 会话生效。Swift 通过，Python 426 项中 425 通过、1 跳过，见 log/preview-toggle-tests.log、log/preview-switch-python.log。
-
-- **2026-12-22 13:07:04 +08:00** app/src/AppMenu.swift:118 每 60 秒强制采集四卡，睡眠暂停，唤醒、手动或切号重计时。scripts/quota/reader.py 有效期 60 秒。安装验签，36 测试通过，实测两轮落盘相隔 59 秒，连读 10 次未改缓存，见 log/quota-minute-{live,tests}.log。
-
-- **2026-12-22 12:40:35 +08:00** scripts/quota/reader.py:1 提供各模式通用的只读 HTTP Unix socket 与离线 CLI，调用见 README.md「本机只读额度 API」。仅读菜单栏快照，切号后可能仍是旧记录。已安装验签并重启，备份 20261222-124015。35 项测试通过，四卡及单项 HTTP/CLI 实测一致，缓存未改、均已过期，T3 额度源重载成功。见 log/quota-reader-{tests,live,t3}.log。
-
-- **2026-12-22 01:54:34 +08:00** scripts/quota/t3_bridge.py:1 与 app/src/AppDelegate.swift 的 syncQuotaBridge 在 T3Code 模式随 Ferret 启停，仅向本机 T3 提供 MiniMax Coding Plan 周与周期限额，缓存 30 秒。T3 自动托管 Bearer 并掩码，清理时兼容该格式。已安装验签，备份 20261222-015408。54 项测试通过，实测 T3 解码、发布、Ferret 退出清理与重启恢复，见 log/t3-plan-{tests,live}.log。未核对界面显示。
-
-- **2026-12-22 01:43:30 +08:00** 核查 T3 Code 额度耗尽后切号仍需重启的原因：实机日志（`~/.t3/userdata/logs/server.trace.ndjson.1`、`events.ab58*`）确认 01:31 与 01:33 两次失败时，运行中的 `codex app-server` 均启动于 01:32:57 新版安装之前（分别启动于 01:27:19、01:32:26），不含 `t3_idle.py`。01:33:29 重启后的首个新版进程（PID 73741/73796）在 01:35:42 触发 `usageLimitExceeded` 后，于 01:36:38 切号后 1 秒内（01:36:38.872）由 `t3_idle.py` 自动释放，T3 自动移除旧会话无需重启。全量回放本机 5 份 T3 provider 日志（4,550 条消息）无 `uncertain`。同时在 scripts/codex_switch/t3_idle.py:51 补齐 `turn/start` 返回 JSON-RPC error 或非 `inProgress` 状态时置 `finished=True` 的兜底，并补充 app/tests/test_t3_idle.py 两条回归测试。28 项测试通过（log/t3-limit-tests.log），已构建验签安装（备份 20261222-014315，log/t3-limit-build.log）；模拟 Plus 与 Workspace 额度耗尽切号重试均已验证（log/t3-limit.log、log/t3-workspace-limit.log），真实账号下一次额度耗尽后直接重试待实机确认。
-
-- **2026-12-22 01:34:01 +08:00** scripts/codex_switch/t3_idle.py:1 跟踪 stdio 活动，身份变化且共享进程任务全部结束后关闭输入，交由 T3 恢复。已安装验签，备份 20261222-013257。35 项测试通过，见 log/t3-idle-tests.log。安装版隔离实测排队消息在完成后 0.35 秒发往 B，并发等待最后一轮，见 log/t3-installed-{queued,parallel}.log。真实 Codex + 模拟 WebSocket，未重启共享 daemon、未实切。T3 可记录退出警告，旧进程首次仍需自然回收。
-
-- **2026-12-22 01:24:32 +08:00** log/t3-switch-live-report.log 记录隔离 T3 0.1.17 + 真实 Codex 0.179.0-alpha.5.1 + 模拟 HTTP SSE/WebSocket。请求中通过安装版 CLI 切 A→B，禁用共享 daemon 重启，原进程完成，约 1 秒后仍用 A。闲置 120 秒触发 releaseIfStillIdle，恢复同一原生会话后用 B。未测前台窗口、真实登录或 MCP 全流程。测试服务已退出。
-
-- **2026-12-22 00:52:17 +08:00** 用户只要改图标，不改主题。已撤回 ferret-minimax 主题、颜色标记及生成逻辑，恢复原主题，发布列表为空。安装验签，6 项测试通过。当前 T3 ACP 仅接受官方 CDN 图标，MiniMax Code 保留注册表 M，无法直接设置 Herdr 波形 SVG。
-
-- **2026-12-22 00:51:13 +08:00** scripts/remote_mcp/agents/t3code.py:14 为受管 MiniMax Code 指定 #d64567。T3 主题 ferret-minimax 用该标记匹配图标，遮罩取自 Herdr 的 my-icons/minimax.svg。已回读当前主题及 CSS、运行快照 ready 5 模型，未目视确认。切换其他主题或不带标记处仍显示注册表图标。安装验签，备份 20261222-005105，6 项测试见 log/herdr-icon-tests.log。
-
-- **2026-12-22 00:48:40 +08:00** scripts/remote_mcp/agents/t3code.py:14 将原有 MiniMax Code 实例关联 ACP 注册表 minimax-code，保留本地 commandPath。已安装验签，备份 20261222-004831。T3 运行快照 ready、5 模型、iconUrl 指向可下载的 minimax-code.svg，未目视客户端。17 项通过，见 log/mcode-icon-{tests,status}.log。
-
-- **2026-12-22 00:45:08 +08:00** scripts/remote_mcp/agents/t3code.py:1 随滑块注册 MiniMax Code 本地 ACP，scripts/codex_switch/t3code.py 补齐 nvm 的 Node 路径。已验签安装，备份 20261222-004436。实机只新增 ferret-minimax-code，T3 热加载 ready，5 个模型，mcode 0.9.0 ACP 1 握手成功。未发模型请求，auth 为 unknown。16 项测试见 log/mcode-t3-tests.log。
-
-- **2026-12-22 00:42:32 +08:00** scripts/codex_mcp/herdr.py:27 非 Herdr 滑块提交后调用 server.stop；账号页跳过终端查询与通知。已安装验签重启，备份 20261222-004049。实机 T3Code 已停 Core，列表为空，Codex 进程有 Ferret 标记，agy 已配置脚本入口。Swift 通过，Python 406 项跳过 1，见 log/mode-verify.log、log/mode-core.log。
-
-- **2026-12-22 00:35:22 +08:00** 已安装验签并重启 Ferret，保留 Herdr 选择，原包 app/.cache/backup/Ferret.app-20261222-003500。实机默认 T3 Codex 配置为共享目录，未实切或中断真实任务。bash app/scripts/test.sh 通过，Swift 通过，Python 404 项跳过 1 项，见 log/t3-tests.log。隔离安装包五次切档及启动路径恢复通过，见 log/t3-installed.log。后续从「Agent 协作」选 T3Code，在「账号与重启」切换后核对真实下一轮。独立 Shadow home、远程实例不跟随。
-
-- **2026-12-22 00:34:03 +08:00** scripts/remote_mcp/agents/t3code.py:1 随协作滑块绑定或撤销 T3 的本地启动路径。scripts/codex_switch/t3code.py 检查默认 Codex 登录目录，委托 T3 监听 auth.json。隔离 T3 v0.1.17 服务与模拟 app-server 已验证 A→B、切回原生直启，见 log/t3-account-read.log。
-
-- **2026-12-22 00:20:19 +08:00** app/src/CollaborationMode.swift:3 增加原生、桌面端、Herdr、T3Code 四档滑块，松手应用，原生及 T3Code 停用专用协作配置。已安装验签重启，仍用 Herdr，备份 20261222-002003。隔离包四档往返及 Swift 拖动通过，Python 401 项跳过 1，其余通过，见 log/four-mode.log、log/four-swift.log。
-
-- **2026-12-21 23:26:47 至 23:34:00 +08:00** 协作模式切换及移除 agy 派发 Codex。scripts/remote_mcp/agents/collaboration.py:83 仅为 Codex 登记桌面 MCP 和技能，显示受管对话。Herdr 启动器拒绝 agy 派发或复用 Codex。旧偏好已清，隔离 Codex 验证 10 工具，见 log/remove-agy-helper.log。备份 232623、233346。
-
-- **2026-12-21 20:11:47 至 20:56:30 +08:00** 工作区连线、拖窗修复、断开撤销并在空闲时通知双方，见 scripts/codex_mcp/peer_links.py。已发消息不可撤回。工作区菜单精简，idle/done 统一空闲。Herdr 0.1.23 拒绝 if=done，复核后非强制投递，非原子。已安装，备份 201051、202110、202955、205610。见 log/idle-unified.log，断开队列已清空。
+- 2026-12-21 至 12-22 [协作模式、T3 Code、额度与预览记录](HANDOFF-20261221-22.md)
 
 - 2026-12-19 至 12-20 [账号管理、Herdr 与审查修复记录](HANDOFF-20261219-20.md)
 
