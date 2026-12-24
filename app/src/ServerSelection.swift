@@ -43,7 +43,7 @@ extension AppDelegate {
         headerHost.stringValue = server?.probeHost ?? ""
         headerHostChip.isHidden = server == nil
         guard server != nil else {
-            headerSub.stringValue = "添加 SSH 服务器后即可管理远端工作区"
+            headerSub.stringValue = ""
             headerSub.toolTip = configLoadError
             return
         }
@@ -62,6 +62,7 @@ extension AppDelegate {
     }
 
     func selectServer(_ index: Int) {
+        showWorkspacePage()
         guard index >= 0, index < config.servers.count else { return }
         var candidate = config
         candidate.selected = index

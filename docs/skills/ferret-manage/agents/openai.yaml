@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ferret 管理"
+  short_description: "通过独立的 Ferret MCP 查询额度、切换账号和管理本机镜像工作区"
+  default_prompt: "使用 $ferret-manage 查询 Ferret 账号和额度。"

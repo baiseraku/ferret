@@ -1,0 +1,7 @@
+# Ferret Helpers 历史
+
+- **2026-12-17 21:00:15 +08:00** 已验签安装，备份 app/.cache/backup/Ferret.app-20261217-205945。MCP 和 Skill 迁移为 ferret-helpers，保留 codexAgent 配置键、codex_* 工具和存储。agy mcp list、新入口握手、DSH 已有 1 条完成对话及其他 6 个 MCP 均已核对。scripts/codex_mcp/desktop.py 在首次主动派发成功释放 app-server 后用 open -g 通知运行中 Codex。show_desktop 控制当次，自动唤醒不打开。桌面单独启动 stdio 服务，后台 daemon 无当前会话，不共用。已用原对话核对桌面日志 12:57:10Z 的 thread/read，未验证全新任务侧栏刷新，可能切换对话或占用写锁。复测 /usr/bin/python3 -B -m unittest discover -s app/tests -p test_codex_mcp.py，6 项通过，test_preview_mcp.py 11 项通过。
+
+- **2026-12-17 20:45:45 +08:00** 已验签安装，备份 app/.cache/backup/Ferret.app-20261217-204530。更新 agy Skill，未中断会话。覆盖旧留言规则，scripts/codex_mcp/pool.py 的 Jobs.mailbox 仅对 ready/completed 自动启动只读回合，120 秒请求停止，回复不能继续唤醒。主动派发最多唤醒两个成员，mail.py 用 SQLite 限每人 60 秒一次、项目 600 秒 6 次。wake=false 只留言。codex_messages 默认仅 agy，可指定 recipient=all，codex_status 支持 last_task=true。复验用 /usr/bin/python3 -B -m unittest discover -s app/tests -p test_codex_mcp.py，隔离模型 5 项通过，test_preview_mcp.py 11 项通过。安装后工具描述已核对，未使用付费模型。
+
+- **2026-12-17 20:38:08 +08:00** 已验签安装，备份 app/.cache/backup/Ferret.app-20261217-203730。原 MCP 与新增的 Codex 子代理统一在侧栏「设置」管理。agy 已全局启用 ferret-codex 和 docs/skills/ferret-codex/SKILL.md，原 6 个 MCP 和其他偏好逐项保持。入口 scripts/codex_mcp/server.py，按项目与 CODEX_HOME 隔离，默认只读。可预建 1–8 个会话，helper 用 ferret_peers、ferret_message、ferret_inbox 互发和查收，留言不唤醒。Swift 通过，Python 299 项含 1 跳过。隔离 Codex app-server 与模拟模型验证双向消息和首轮后历史，未用真实额度或确认桌面列表。安装后 agy mcp list 识别新旧入口，独立握手列出 8 工具且识别 DSH。旧 agy 会话可重载 MCP。只重启 Ferret，Herdr Core 未运行。

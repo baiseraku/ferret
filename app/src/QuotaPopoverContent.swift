@@ -27,6 +27,8 @@ final class QuotaPopoverViewController: NSViewController {
     private var scroll: QuotaScrollView { viewport.scroll }
     private let document = QuotaCardsDocument()
     private let cardsStack = NSStackView()
+    var switchStrip: CodexQuickSwitchStrip?
+    let modelCard = QwenCardView()
     private(set) var cards: [QuotaCardView] = []
     private var errorHeight: NSLayoutConstraint!
     private var errorSpacing: NSLayoutConstraint!
@@ -38,7 +40,31 @@ final class QuotaPopoverViewController: NSViewController {
     var screenHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 700
     private let now: () -> Date
     private var countdown: Timer?
+
     var isVisible = false
+
+    func setPanelVisible(_ visible: Bool) {
+        isVisible = visible
+        modelCard.setVisible(visible && LocalModelPreference.enabled)
+    }
+
+    private func attachModelCard() {
+        cardsStack.addArrangedSubview(modelCard)
+        modelCard.widthAnchor.constraint(equalTo: cardsStack.widthAnchor).isActive = true
+    }
+
+    @objc private func updateModelPreference() {
+        let enabled = LocalModelPreference.enabled
+        guard enabled != (modelCard.superview != nil) else { return }
+        if enabled {
+            attachModelCard()
+        } else {
+            cardsStack.removeArrangedSubview(modelCard)
+            modelCard.removeFromSuperview()
+        }
+        modelCard.setVisible(enabled && isVisible)
+        refreshSize()
+    }
     var isCountdownRunning: Bool { countdown != nil }
     func testStatus(_ id: String) -> String? { cards.first { $0.id == id }?.displayedStatusText }
 
@@ -61,7 +87,10 @@ final class QuotaPopoverViewController: NSViewController {
         root.widthAnchor.constraint(equalToConstant: width).isActive = true
         view = root
 
-        header.onRefresh = { [weak self] in self?.onRefresh?() }
+        header.onRefresh = { [weak self] in
+            if LocalModelPreference.enabled { self?.modelCard.refresh() }
+            self?.onRefresh?()
+        }
         header.onShowWindow = { [weak self] in self?.onShowWindow?() }
         header.onQuit = { [weak self] in self?.onQuit?() }
         root.addSubview(header)
@@ -90,6 +119,9 @@ final class QuotaPopoverViewController: NSViewController {
         cardsStack.spacing = 8
         cardsStack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(cardsStack)
+        if LocalModelPreference.enabled { attachModelCard() }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateModelPreference),
+                                               name: LocalModelPreference.changed, object: nil)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: root.topAnchor, constant: Layout.outerInset),
             // 13 pt：品牌剪影与右侧三个图标按钮离面板左右边缘都留出舒适边距。
@@ -123,7 +155,7 @@ final class QuotaPopoverViewController: NSViewController {
         let name = serverName ?? "未配置服务器"
         serverLabel.stringValue = name
         serverLabel.toolTip = name
-        sshLabel.stringValue = serverName == nil ? "未配置" : sshText
+        sshLabel.stringValue = serverName == nil ? "" : sshText
         sshDot.fillColor = sshOK == true ? Theme.accent : (sshOK == false ? Theme.bad : .tertiaryLabelColor)
         sshDot.applyColors()
         sshLabel.textColor = sshOK == nil ? Theme.mutedText : .labelColor
@@ -132,7 +164,7 @@ final class QuotaPopoverViewController: NSViewController {
         var statusText = "尚未检查"
         var detail = "代理尚未检查"
         if let proxy {
-            var summary = proxy.summaryText
+            var summary = proxy.compactSummary
             if let latency = proxy.latencyMs, !summary.contains("ms") { summary += " · \(latency) ms" }
             if proxy.kind == .none && proxy.summaryText == proxy.modeLabel {
                 modeText = ""
@@ -263,13 +295,14 @@ final class QuotaPopoverViewController: NSViewController {
             }
             cards = incoming.map { previous[$0.id] ?? QuotaCardView(id: $0.id, title: $0.title) }
             for card in cards {
-                cardsStack.addArrangedSubview(card)
+                cardsStack.insertArrangedSubview(card, at: cardsStack.arrangedSubviews.count - (modelCard.superview == nil ? 0 : 1))
                 card.widthAnchor.constraint(equalTo: cardsStack.widthAnchor).isActive = true
             }
         }
         for (view, metadata) in zip(cards, incoming) {
             let (value, loading) = cardFor(metadata)
             view.update(value, now: now, loading: loading, metadata: metadata)
+            if view.id == "codex", let switchStrip { view.addBody(switchStrip, spacingBefore: 8) }
         }
         view.layoutSubtreeIfNeeded()
         let maxY = max(0, document.frame.height - scroll.contentView.bounds.height)

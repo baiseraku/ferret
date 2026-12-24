@@ -139,11 +139,13 @@ def _strip_comments(raw):
     return "".join(pieces)
 
 
-def _mcp_statements(text, name="ferret-remote"):
+def _mcp_statements_with_tools(text, name="ferret-remote"):
     table = ("mcp_servers", name)
+    tools = table + ("tools",)
     section = ()
     header = None
     entries = []
+    tool_spans = []
     for start, end, raw in _statements(text):
         clean = _strip_comments(raw).strip()
         if not clean:
@@ -159,16 +161,21 @@ def _mcp_statements(text, name="ferret-remote"):
                 if header is not None or array:
                     raise _conflict()
                 header = (start, end, raw)
+            elif not array and section[:3] == tools:
+                tool_spans.append((start, end, raw))
             elif section[:2] == table:
                 raise _conflict()
             continue
         # Only assignments whose key can refer to this server need parsing.
         match = FIELD.fullmatch(clean)
         if match is None:
-            if section == table:
+            if section == table or section[:3] == tools:
                 raise _invalid()
             continue
         keys = section + _keys(match["key"])
+        if section[:3] == tools:
+            tool_spans.append((start, end, raw))
+            continue
         if keys[:2] == table:
             if section != table or len(keys) != 3:
                 raise _conflict()
@@ -176,6 +183,11 @@ def _mcp_statements(text, name="ferret-remote"):
         elif keys == table[:1]:
             # An inline mcp_servers object cannot safely receive a sibling table.
             raise _conflict()
+    return header, entries, tool_spans
+
+
+def _mcp_statements(text, name="ferret-remote"):
+    header, entries, _ = _mcp_statements_with_tools(text, name)
     return header, entries
 
 
@@ -213,12 +225,14 @@ class TomlMCP:
 
     def active(self, transaction):
         text = _newline_document(transaction.read(self.path))
-        header, entries = _mcp_statements(text, self.name)
+        header, entries, _ = _mcp_statements_with_tools(text, self.name)
         return header is not None and _values(entries) == self.value
 
     def revise(self, transaction, enabled):
         text = _newline_document(transaction.read(self.path))
-        header, entries = _mcp_statements(text, self.name)
+        header, entries, tool_spans = _mcp_statements_with_tools(text, self.name)
+        if tool_spans and self.name == "ferret-helpers":
+            raise AgentError("CONFLICT", "ferret-helpers 含自定义工具配置，请先核对。")
         value = _values(entries)
         if header is not None and not self.owns(value):
             raise _conflict()
@@ -227,8 +241,10 @@ class TomlMCP:
         if header is None and not enabled:
             return
         newline = "\r\n" if "\r\n" in text else "\n"
-        for start, end, raw in sorted([entry[2:] for entry in entries] + ([header] if header else []),
-                                      reverse=True):
+        removed = [entry[2:] for entry in entries] + ([header] if header else [])
+        if not enabled:
+            removed.extend(tool_spans)
+        for start, end, raw in sorted(removed, reverse=True):
             text = text[:start] + _comment(raw) + text[end:]
         if enabled:
             if text and not text.endswith(newline):

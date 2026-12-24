@@ -42,6 +42,9 @@ class MirrorFixture(unittest.TestCase):
         self.remote = self.state / "server" / "repo"
         self.remote.mkdir(parents=True)
         self.ssh = patch.object(ssh_pool, "run_ssh", side_effect=run_helper)
+        self.preview = patch.object(remote_ops, "_preview_enabled", return_value=True)
+        self.preview.start()
+        self.addCleanup(self.preview.stop)
         self.ssh.start()
         self.addCleanup(self.ssh.stop)
 
@@ -63,7 +66,7 @@ class MirrorFixture(unittest.TestCase):
 class BindingTests(MirrorFixture):
     def test_creation_reuse_and_disambiguation(self):
         workspace = self.create()
-        repeated = self.create(remote=str(self.remote) + "/./", name="Renamed", sandbox="read-only")
+        repeated = self.create(remote=str(self.remote) + "/./", name="Renamed")
         second_path = self.state / "other" / "repo"
         second_path.mkdir(parents=True)
         second = self.create(remote=second_path)
@@ -109,7 +112,8 @@ class BindingTests(MirrorFixture):
         for operation in ("write", "exec", "fs_op"):
             with self.subTest(operation=operation), self.assertRaises(PermissionError):
                 binding.check_sandbox("read-only", operation, root, root)
-        binding.check_sandbox("workspace-write", "exec", "/outside", root)
+        with self.assertRaises(PermissionError):
+            binding.check_sandbox("workspace-write", "exec", root, root)
         binding.check_sandbox("workspace-write", "write", "a/../file", root)
         for path in ("/srv/repo-neighbor/file", "../repo/file", "/srv/repo/../../elsewhere"):
             with self.subTest(path=path), self.assertRaises(PermissionError):
@@ -161,9 +165,10 @@ class DocumentTests(MirrorFixture):
         self.assertIn(workspace.id, first)
         self.assertIn("remote_cache_push", first)
         self.assertIn("remote_cache_pull", first)
-        self.assertIn("`localPaths` maps each relative path", first)
-        self.assertIn("`localPath` returned by `remote_write` or `remote_edit`", first)
+        self.assertNotIn("first pull", first)
+        self.assertIn("Do not pull files merely to mention them", first)
         self.assertIn("Never emit unopenable remote paths", first)
+        self.assertIn("directly on the remote server", first)
         self.assertIn(original, first)
         self.assertNotIn("Remote tree preview", first)
         legacy_tree = workspace.mirror_dir / ".ferret" / "remote-tree.txt"

@@ -114,7 +114,7 @@ extension AppDelegate {
         }
         let result = proxyResult
         // 延迟和状态写在同一行：状态点、延迟、模式一眼可读。
-        var summary = result?.summaryText ?? "尚未检查"
+        var summary = result?.compactSummary ?? "尚未检查"
         if let result, let latency = result.latencyMs, !summary.contains("ms") {
             summary += " · \(latency) ms"
         }
@@ -146,5 +146,15 @@ extension AppDelegate {
         proxyDot.fillColor = dot
         proxyDot.applyColors()
         updateStatusBar()
+    }
+}
+
+extension ProxyHealthResult {
+    var compactSummary: String {
+        guard kind == .reachable, !modeLabel.isEmpty, summaryText.hasPrefix(modeLabel) else {
+            return summaryText
+        }
+        let state = summaryText.dropFirst(modeLabel.count).trimmingCharacters(in: .whitespaces)
+        return state.isEmpty ? summaryText : state
     }
 }

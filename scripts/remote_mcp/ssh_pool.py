@@ -15,6 +15,7 @@ import threading
 import time
 
 from .binding import validate_host
+from . import ssh_gate
 
 
 SOCKET_DIR = Path.home() / "Library/Caches/Ferret/ssh-mux"
@@ -341,8 +342,18 @@ def run_ssh(probe_host, remote_cmd, stdin_bytes=b"", timeout=30, retryable=True)
     host = validate_host(probe_host)
     socket = _socket_path(host)
     token = current_cancel_token()
-    if token is not None and token.is_cancelled():
-        raise RequestCancelledError("Request cancelled before SSH started")
+    def check_cancelled():
+        if token is not None and token.is_cancelled():
+            raise RequestCancelledError("Request cancelled before SSH started")
+
+    with ssh_gate.admit(socket, timeout, check_cancelled) as (remaining, failure):
+        result = _session(host, socket, remote_cmd, stdin_bytes, remaining, token, retryable)
+        ssh_gate.record(result, failure)
+        return result
+
+
+def _session(host, socket, remote_cmd, stdin_bytes, timeout, token, retryable):
+    deadline = time.monotonic() + timeout
     mux = True
     for attempt in range(2):
         used_mux = mux
@@ -352,7 +363,10 @@ def run_ssh(probe_host, remote_cmd, stdin_bytes=b"", timeout=30, retryable=True)
         except OSError:
             before_info = None
         try:
-            result = _run(argv, stdin_bytes, timeout, token)
+            remaining = deadline - time.monotonic() if attempt else timeout
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            result = _run(argv, stdin_bytes, remaining, token)
         except subprocess.TimeoutExpired:
             # The mux master may be wedged, but a direct retry never used the
             # socket, so never inspect or unlink it in that case. Never replay.

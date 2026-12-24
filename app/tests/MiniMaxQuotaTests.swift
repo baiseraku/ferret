@@ -234,7 +234,7 @@ func runMiniMaxQuotaTests() {
         expect(controller.testStatus("minimax") == "读取中…", "missing MiniMax stays loading")
         controller.apply(four)
         controller.testLayout()
-        expect(controller.testStatus("minimax") == "可用", "verified MiniMax displays")
+        expect(controller.testStatus("minimax")?.hasPrefix("可用") == true, "verified MiniMax displays")
         expect(controller.testDocumentHeight > 200, "four-card document rendered")
         controller.setLoading()
         controller.apply(placeholder)

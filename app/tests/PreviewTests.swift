@@ -151,23 +151,19 @@ func runPreviewTests() throws {
 
     let appearance = NSAppearance(named: .aqua)!
     let agentPanel = LiquidGlassFixture.agentPanel(appearance: appearance)
-    let row = uiDescendants(agentPanel.content).first { $0.identifier?.rawValue == "agent-dsh" }!
-    let toggle = uiDescendants(row).compactMap { $0 as? NSSwitch }.first {
-        $0.identifier?.rawValue == "agent-feature-preview"
-    }!
-    var operation: (String, String, Bool, AgentScope?)?
-    agentPanel.content.onApply = { operation = ($0, $1, $2, $3) }
-    try expect(toggle.isEnabled && toggle.state == .off, "Global preview switch is available without remote scope selection")
-    toggle.state = .on
-    _ = toggle.sendAction(toggle.action, to: toggle.target)
-    try expect(operation?.0 == "dsh" && operation?.1 == "preview" && operation?.2 == true && operation?.3 == .global,
-               "Preview submits through the same Agent apply callback with its own scope")
-    let uninstalledRow = uiDescendants(agentPanel.content).first { $0.identifier?.rawValue == "agent-zcode" }!
-    let uninstalledPreview = uiDescendants(uninstalledRow).compactMap { $0 as? NSSwitch }.first {
+    let toggles = uiDescendants(agentPanel.content).compactMap { $0 as? NSSwitch }.filter {
         $0.identifier?.rawValue == "agent-feature-preview"
     }
-    try expect(uninstalledPreview == nil || uninstalledPreview?.isHiddenOrHasHiddenAncestor == true,
-               "Uninstalled Agent without registration hides the dead preview switch")
+    try expect(toggles.count == 1, "Only one shared preview toggle")
+    let toggle = toggles[0]
+    var operation: Bool?
+    agentPanel.content.onPreview = { operation = $0 }
+    try expect(toggle.isEnabled && toggle.state == .on, "Existing partial registration can be disabled")
+    toggle.state = .off
+    _ = toggle.sendAction(toggle.action, to: toggle.target)
+    try expect(operation == false, "Preview is disabled for all agents together")
+    try expect(!uiDescendants(agentPanel.content).contains { $0.identifier?.rawValue == "agent-zcode" },
+               "Uninstalled Agent without registration is hidden from settings")
 
     let rendered = PreviewHTML.markdown(try String(contentsOf: markdown, encoding: .utf8))
     try expect(rendered.contains("<h1>Report</h1>") && rendered.contains("<strong>Read</strong>") &&
@@ -182,6 +178,7 @@ func runPreviewTests() throws {
     try expect(!PreviewWebView.permitsNavigation(URL(string: "about:blank"), mainFrame: false),
                "Preview WebView disallows embedded navigations")
     try expect(PreviewWebView.networkRules.contains("^https?://"), "Subresource block covers HTTP and HTTPS")
+    try checkPreviewWindowDrag(picture: picture, pdf: pdf, markdown: markdown, expect: expect)
     server.stop()
     try expect(!FileManager.default.fileExists(atPath: path), "Shutdown unlinks the socket")
     print("PASS: \(checks) preview checks")

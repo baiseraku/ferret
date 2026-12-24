@@ -100,3 +100,33 @@ class CacheAutoMirrorTests(MirrorFixture):
         self.assertNotIn("localPath", written)
         self.assertEqual(written["size"], len("data\n"))
         self.assertEqual((self.remote / "notes.md").read_text(), "data\n")
+
+    def test_preview_toggle_controls_automatic_cache_only(self):
+        import json
+        self.preview.stop()
+        workspace = self.create()
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+
+        def switch(enabled):
+            self.config.write_text(json.dumps({
+                "agentFeatures": {"preview": {"codex": {"enabled": enabled}}}
+            }))
+
+        switch(False)
+        local = workspace.cache_dir / "demo.txt"
+        with patch.object(remote_ops, "fetch_blob") as fetch:
+            written = remote_ops.remote_write(workspace, "demo.txt", "before")
+            edited = remote_ops.remote_edit(workspace, "demo.txt", "before", "after")
+            self.assertNotIn("localPath", written)
+            self.assertNotIn("localPath", edited)
+            fetch.assert_not_called()
+            self.assertFalse(local.exists())
+        self.assertEqual(cache_ops.cache_pull(workspace, ["demo.txt"])["pulled"], ["demo.txt"])
+        self.assertEqual(local.read_text(), "after")
+        switch(True)
+        remote_ops.remote_edit(workspace, "demo.txt", "after", "enabled")
+        self.assertEqual(local.read_text(), "enabled")
+        switch(False)
+        remote_ops.remote_edit(workspace, "demo.txt", "enabled", "disabled")
+        self.assertEqual(local.read_text(), "enabled")
+        self.assertEqual((self.remote / "demo.txt").read_text(), "disabled")

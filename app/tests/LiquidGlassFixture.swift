@@ -38,7 +38,6 @@ enum LiquidGlassFixture {
         target.reloadServerUI()
         target.updateSSHUI()
         target.updateProxyUI()
-        target.workspaceView?.showAgents(target.workspaceAgentStatus)
         target.showAction("已刷新 3 个镜像的大小")
         return target
     }
@@ -70,7 +69,7 @@ enum LiquidGlassFixture {
 
     private static let agentStatus = makeAgentStatus()
 
-    private static func makeAgentStatus(extraAgent: Bool = false) -> AgentStatusReply {
+    static func makeAgentStatus(extraAgent: Bool = false, agyManagement: Bool = false) -> AgentStatusReply {
         func row(_ id: String, _ name: String, installed: Bool = true, enabled: Bool = false,
                  project: Bool = true, message: String = "", legacy: Bool = false) -> [String: Any] {
             let scope: Any = enabled ? "project" as Any : NSNull()
@@ -82,7 +81,11 @@ enum LiquidGlassFixture {
                     "detail": ["code": message.isEmpty ? "OK" : "TRUST_REQUIRED",
                                "message": message, "runtimeState": message.isEmpty ? "unknown" : "pendingTrust"],
                     "legacyMagpieDetected": legacy,
-                    "features": ["preview": [
+                    "features": ["manage": [
+                        "name": "ferret-manage", "title": "本机管理", "enabled": id == "codex" || (id == "antigravity" && agyManagement),
+                        "supportedScopes": ["global"], "defaultScope": "global",
+                        "detail": ["code": "OK", "message": ""],
+                    ], "preview": [
                         "name": "ferret-preview", "title": "文件预览 MCP", "enabled": id == "codex",
                         "supportedScopes": ["global"], "defaultScope": "global",
                         "detail": ["code": "OK", "message": ""],
@@ -113,4 +116,24 @@ enum LiquidGlassFixture {
 
 func uiDescendants(_ view: NSView) -> [NSView] {
     [view] + view.subviews.flatMap(uiDescendants)
+}
+
+// Standalone harness for layout and appearance checks.
+final class AgentManagementController: NSWindowController {
+    let content = AgentManagementView()
+
+    init() {
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 380),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.title = "Agent 集成管理"
+        super.init(window: sheet)
+        let material = installWindowMaterial(in: sheet, material: .sheet)
+        pinView(content, in: material, horizontal: 0, vertical: 0)
+        content.onClose = { [weak sheet] in
+            guard let sheet, let parent = sheet.sheetParent else { return }
+            parent.endSheet(sheet)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 }

@@ -119,7 +119,7 @@ final class TintButton: NSButton {
 func makeTintButton(_ title: String, symbol: String? = nil, target: AnyObject?, action: Selector,
                     fill: NSColor = Theme.hover, label: NSColor = .labelColor,
                     height: CGFloat = 26, inset: CGFloat = ButtonMetrics.horizontalInset,
-                    tooltip: String? = nil) -> TintButton {
+                    tooltip: String? = nil, flexibleWidth: Bool = false) -> TintButton {
     let button = TintButton(title: title, target: target, action: action)
     button.installInsetCell()
     button.isBordered = false
@@ -137,10 +137,8 @@ func makeTintButton(_ title: String, symbol: String? = nil, target: AnyObject?, 
     let text = ceil((title as NSString).size(withAttributes: [.font: button.fontForTitle]).width)
     let icon = button.iconWidth
     let width = icon + (icon > 0 ? ButtonMetrics.iconGap : 0) + text + inset * 2
-    NSLayoutConstraint.activate([
-        button.heightAnchor.constraint(equalToConstant: height),
-        button.widthAnchor.constraint(equalToConstant: width),
-    ])
+    button.heightAnchor.constraint(equalToConstant: height).isActive = true
+    if !flexibleWidth { button.widthAnchor.constraint(equalToConstant: width).isActive = true }
     return button
 }
 

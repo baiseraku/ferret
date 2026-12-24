@@ -248,6 +248,36 @@ class PreviewAgentTests(MirrorFixture):
 
     command = test_agent_integration.AgentIntegrationTests.command
 
+    def test_retired_agy_helper_registration(self):
+        path = self.home / ".gemini/config/mcp_config.json"
+        before = path.read_bytes() if path.exists() else None
+        code, _ = self.command("agent-apply", "--enable", "--feature", "codexAgent",
+                               "--agent", "antigravity", "--scope", "global")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(path.read_bytes() if path.exists() else None, before)
+        self.assertFalse((path.parent / "skills/ferret-helpers/SKILL.md").exists())
+
+    def test_global_preview_skill_and_conflict_rollback(self):
+        path = self.home / ".agents/skills/ferret-preview/SKILL.md"
+        command = ("agent-apply", "--feature", "preview")
+        code, report = self.command(*command, "--enable")
+        self.assertEqual(code, 0, report)
+        bundled = (REPO / "docs/skills/ferret-preview/SKILL.md").read_bytes()
+        self.assertEqual(path.read_bytes(), bundled)
+        original = self.config.read_bytes()
+        path.write_text("custom")
+        code, report = self.command(*command, "--disable")
+        self.assertEqual(code, 1, report)
+        self.assertTrue(all(row["previewEnabled"] for row in report["agents"]))
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(path.read_text(), "custom")
+        path.write_bytes(bundled)
+        (self.home / "bin/mcode").unlink()
+        code, report = self.command(*command, "--disable")
+        self.assertEqual(code, 0, report)
+        self.assertFalse(path.exists())
+        self.assertFalse(any(row["previewEnabled"] for row in report["agents"]))
+
     def test_all_five_agents_share_agent_apply_and_preserve_remote_ownership(self):
         code, report = self.command("agent-apply", "--enable", "--scope", "global")
         self.assertEqual(code, 0, report)

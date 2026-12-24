@@ -1,10 +1,59 @@
 # Ferret 交接记录
 
-最后更新 **2026-12-07 14:58:00 +08:00**
+最后更新 **2026-12-22 14:23:32 +08:00**
 
 ## 当前状态
 
-Ferret 已完成精简改造，保留四块能力：远端工作区、服务器管理、本机网络代理、状态栏额度面板。旧的 SSH 反向隧道、端口映射、ChatGPT/Antigravity 启动器、同步、会话管理、流量图表和“写 `~/.ssh/config`”路径已整体移除。
+- **2026-12-22 14:23:32 +08:00** scripts/remote_mcp/remote_ops.py:91 预览关闭时停止写后自动缓存，保留手动拉取。展示指令移至 ferret-preview 技能，已更新启动 Hook 和 4 个本机镜像的 8 份规则及远端技能。当前关闭，旧 MCP 会话需重开。安装验签备份 20261222-142323，71 项测试通过，见 log/preview-cache-tests.log。
+
+- **2026-12-22 14:12:34 +08:00** app/src/AgentManagementView.swift:110 统一预览开关，scripts/remote_mcp/agents/preview_component.py:18 同一事务调整预览 MCP 和共享 ferret-preview 技能，冲突时保留原配置。技能库不再单装预览。已验签安装重启，备份 20261222-141039。实机开启 Codex、agy、MiniMax、ZCode，DSH 未安装，重开 Agent 会话生效。Swift 通过，Python 426 项中 425 通过、1 跳过，见 log/preview-toggle-tests.log、log/preview-switch-python.log。
+
+- **2026-12-22 13:07:04 +08:00** app/src/AppMenu.swift:118 每 60 秒强制采集四卡，睡眠暂停，唤醒、手动或切号重计时。scripts/quota/reader.py 有效期 60 秒。安装验签，36 测试通过，实测两轮落盘相隔 59 秒，连读 10 次未改缓存，见 log/quota-minute-{live,tests}.log。
+
+- **2026-12-22 12:40:35 +08:00** scripts/quota/reader.py:1 提供各模式通用的只读 HTTP Unix socket 与离线 CLI，调用见 README.md「本机只读额度 API」。仅读菜单栏快照，切号后可能仍是旧记录。已安装验签并重启，备份 20261222-124015。35 项测试通过，四卡及单项 HTTP/CLI 实测一致，缓存未改、均已过期，T3 额度源重载成功。见 log/quota-reader-{tests,live,t3}.log。
+
+- **2026-12-22 01:54:34 +08:00** scripts/quota/t3_bridge.py:1 与 app/src/AppDelegate.swift 的 syncQuotaBridge 在 T3Code 模式随 Ferret 启停，仅向本机 T3 提供 MiniMax Coding Plan 周与周期限额，缓存 30 秒。T3 自动托管 Bearer 并掩码，清理时兼容该格式。已安装验签，备份 20261222-015408。54 项测试通过，实测 T3 解码、发布、Ferret 退出清理与重启恢复，见 log/t3-plan-{tests,live}.log。未核对界面显示。
+
+- **2026-12-22 01:43:30 +08:00** 核查 T3 Code 额度耗尽后切号仍需重启的原因：实机日志（`~/.t3/userdata/logs/server.trace.ndjson.1`、`events.ab58*`）确认 01:31 与 01:33 两次失败时，运行中的 `codex app-server` 均启动于 01:32:57 新版安装之前（分别启动于 01:27:19、01:32:26），不含 `t3_idle.py`。01:33:29 重启后的首个新版进程（PID 73741/73796）在 01:35:42 触发 `usageLimitExceeded` 后，于 01:36:38 切号后 1 秒内（01:36:38.872）由 `t3_idle.py` 自动释放，T3 自动移除旧会话无需重启。全量回放本机 5 份 T3 provider 日志（4,550 条消息）无 `uncertain`。同时在 scripts/codex_switch/t3_idle.py:51 补齐 `turn/start` 返回 JSON-RPC error 或非 `inProgress` 状态时置 `finished=True` 的兜底，并补充 app/tests/test_t3_idle.py 两条回归测试。28 项测试通过（log/t3-limit-tests.log），已构建验签安装（备份 20261222-014315，log/t3-limit-build.log）；模拟 Plus 与 Workspace 额度耗尽切号重试均已验证（log/t3-limit.log、log/t3-workspace-limit.log），真实账号下一次额度耗尽后直接重试待实机确认。
+
+- **2026-12-22 01:34:01 +08:00** scripts/codex_switch/t3_idle.py:1 跟踪 stdio 活动，身份变化且共享进程任务全部结束后关闭输入，交由 T3 恢复。已安装验签，备份 20261222-013257。35 项测试通过，见 log/t3-idle-tests.log。安装版隔离实测排队消息在完成后 0.35 秒发往 B，并发等待最后一轮，见 log/t3-installed-{queued,parallel}.log。真实 Codex + 模拟 WebSocket，未重启共享 daemon、未实切。T3 可记录退出警告，旧进程首次仍需自然回收。
+
+- **2026-12-22 01:24:32 +08:00** log/t3-switch-live-report.log 记录隔离 T3 0.1.17 + 真实 Codex 0.179.0-alpha.5.1 + 模拟 HTTP SSE/WebSocket。请求中通过安装版 CLI 切 A→B，禁用共享 daemon 重启，原进程完成，约 1 秒后仍用 A。闲置 120 秒触发 releaseIfStillIdle，恢复同一原生会话后用 B。未测前台窗口、真实登录或 MCP 全流程。测试服务已退出。
+
+- **2026-12-22 00:52:17 +08:00** 用户只要改图标，不改主题。已撤回 ferret-minimax 主题、颜色标记及生成逻辑，恢复原主题，发布列表为空。安装验签，6 项测试通过。当前 T3 ACP 仅接受官方 CDN 图标，MiniMax Code 保留注册表 M，无法直接设置 Herdr 波形 SVG。
+
+- **2026-12-22 00:51:13 +08:00** scripts/remote_mcp/agents/t3code.py:14 为受管 MiniMax Code 指定 #d64567。T3 主题 ferret-minimax 用该标记匹配图标，遮罩取自 Herdr 的 my-icons/minimax.svg。已回读当前主题及 CSS、运行快照 ready 5 模型，未目视确认。切换其他主题或不带标记处仍显示注册表图标。安装验签，备份 20261222-005105，6 项测试见 log/herdr-icon-tests.log。
+
+- **2026-12-22 00:48:40 +08:00** scripts/remote_mcp/agents/t3code.py:14 将原有 MiniMax Code 实例关联 ACP 注册表 minimax-code，保留本地 commandPath。已安装验签，备份 20261222-004831。T3 运行快照 ready、5 模型、iconUrl 指向可下载的 minimax-code.svg，未目视客户端。17 项通过，见 log/mcode-icon-{tests,status}.log。
+
+- **2026-12-22 00:45:08 +08:00** scripts/remote_mcp/agents/t3code.py:1 随滑块注册 MiniMax Code 本地 ACP，scripts/codex_switch/t3code.py 补齐 nvm 的 Node 路径。已验签安装，备份 20261222-004436。实机只新增 ferret-minimax-code，T3 热加载 ready，5 个模型，mcode 0.9.0 ACP 1 握手成功。未发模型请求，auth 为 unknown。16 项测试见 log/mcode-t3-tests.log。
+
+- **2026-12-22 00:42:32 +08:00** scripts/codex_mcp/herdr.py:27 非 Herdr 滑块提交后调用 server.stop；账号页跳过终端查询与通知。已安装验签重启，备份 20261222-004049。实机 T3Code 已停 Core，列表为空，Codex 进程有 Ferret 标记，agy 已配置脚本入口。Swift 通过，Python 406 项跳过 1，见 log/mode-verify.log、log/mode-core.log。
+
+- **2026-12-22 00:35:22 +08:00** 已安装验签并重启 Ferret，保留 Herdr 选择，原包 app/.cache/backup/Ferret.app-20261222-003500。实机默认 T3 Codex 配置为共享目录，未实切或中断真实任务。bash app/scripts/test.sh 通过，Swift 通过，Python 404 项跳过 1 项，见 log/t3-tests.log。隔离安装包五次切档及启动路径恢复通过，见 log/t3-installed.log。后续从「Agent 协作」选 T3Code，在「账号与重启」切换后核对真实下一轮。独立 Shadow home、远程实例不跟随。
+
+- **2026-12-22 00:34:03 +08:00** scripts/remote_mcp/agents/t3code.py:1 随协作滑块绑定或撤销 T3 的本地启动路径。scripts/codex_switch/t3code.py 检查默认 Codex 登录目录，委托 T3 监听 auth.json。隔离 T3 v0.1.17 服务与模拟 app-server 已验证 A→B、切回原生直启，见 log/t3-account-read.log。
+
+- **2026-12-22 00:20:19 +08:00** app/src/CollaborationMode.swift:3 增加原生、桌面端、Herdr、T3Code 四档滑块，松手应用，原生及 T3Code 停用专用协作配置。已安装验签重启，仍用 Herdr，备份 20261222-002003。隔离包四档往返及 Swift 拖动通过，Python 401 项跳过 1，其余通过，见 log/four-mode.log、log/four-swift.log。
+
+- **2026-12-21 23:26:47 至 23:34:00 +08:00** 协作模式切换及移除 agy 派发 Codex。scripts/remote_mcp/agents/collaboration.py:83 仅为 Codex 登记桌面 MCP 和技能，显示受管对话。Herdr 启动器拒绝 agy 派发或复用 Codex。旧偏好已清，隔离 Codex 验证 10 工具，见 log/remove-agy-helper.log。备份 232623、233346。
+
+- **2026-12-21 20:11:47 至 20:56:30 +08:00** 工作区连线、拖窗修复、断开撤销并在空闲时通知双方，见 scripts/codex_mcp/peer_links.py。已发消息不可撤回。工作区菜单精简，idle/done 统一空闲。Herdr 0.1.23 拒绝 if=done，复核后非强制投递，非原子。已安装，备份 201051、202110、202955、205610。见 log/idle-unified.log，断开队列已清空。
+
+- 2026-12-19 至 12-20 [账号管理、Herdr 与审查修复记录](HANDOFF-20261219-20.md)
+
+- [12 月 18 日 Herdr 记录](HANDOFF-20261218-herdr.md)
+
+- [12 月 17 日界面与安装记录](HANDOFF-20261217-ui.md)
+
+- 2026-12-17 20:38:08 至 21:00:15 +08:00 [Helpers 启用与改名记录](HANDOFF-20261217-helpers.md)。
+
+- 2026-12-17 19:59 至 20:18 +08:00 [账号切换与 Herdr 记录](HANDOFF-20261217-switch.md)。
+
+- 2026-12-14 21:31:00 至 12-15 10:16:40 +08:00，历史 Herdr helper 权限与空闲恢复见[记录](HANDOFF-20261214-15-switch.md)。受管终端延迟切换入口 app/src/CodexDeferredSwitcher.swift。
+
+- 2026-12-05 至 12-14 的菜单栏、账号库、启动器、通知、代理、Qwen、预览和远端规则详见[历史记录](HANDOFF-20261205-14.md)。
+
 
 - 服务器只作为工作区的绑定键：`probeHost` 是 OpenSSH 别名或 `user@host`；HostName、端口、用户名、密钥、跳板全部交给 OpenSSH。
 - 添加/编辑共用一个表单，后台用 `ssh -G` 预览有效主机；已有镜像绑定的服务器只允许改显示名。
@@ -13,35 +62,6 @@ Ferret 已完成精简改造，保留四块能力：远端工作区、服务器�
 - 代理状态支持 auto / tun / system / manual；主窗口可见且非休眠时每 30 秒刷新，隐藏、最小化或休眠时暂停。
 - 菜单栏左键打开 350 pt `NSPopover` 额度面板，显示 DeepSeek、Codex、Antigravity 和 MiniMax；右键为刷新代理 / 打开主窗口 / 随窗口隐藏 Dock 图标（默认开启）/ 退出。关闭、最小化或隐藏主窗口时自动切换 `.accessory` 隐藏程序坞图标，打开主窗口恢复 `.regular`。打开时先显缓存再后台 `read --stream`，刷新按钮强制重查；面板可见时每分钟更新倒计时。
 
-
-### 远端镜像 Hook 取消本地 Shell 拦截，仅保留写保护与启动提示（2026-12-07 14:58:00 +08:00）
-
-- **移除 Shell 拦截与精简守卫**：[hook_guard.py](scripts/remote_plugin/hooks/hook_guard.py)（6,757 B）取消 `PreToolUse` 对本地 shell（`run_command` / `Bash` / `bash`）的拦截，彻底放行 `hc`、本机技能与各类本地命令行工具；保留 `SessionStart` / `UserPromptSubmit` 远端镜像上下文提示，以及 `PreToolUse` 对镜像根目录（`cache/` 外）的写入/编辑/补丁保护（`write_file`/`edit_file`/`Write`/`Edit`/`write`/`edit`/`apply_patch`）。
-- **收窄各 Agent `PreToolUse` matcher**：更新 [hooks.json](scripts/remote_plugin/hooks/hooks.json)（`Write|Edit`）、[antigravity.py](scripts/remote_mcp/agents/antigravity.py)（`write_file|edit_file`，`_owns_named` 兼容旧版 `run_command|write_file|edit_file` 无冲突升级）、[codex.py](scripts/remote_mcp/agents/codex.py)（`apply_patch`）、[minimax.py](scripts/remote_mcp/agents/minimax.py)（`write|edit`）、[zcode.py](scripts/remote_mcp/agents/zcode.py)（`Write|Edit`），本地命令调用不再触发 hook 进程。
-- **测试与装包**：同步更新 [test_antigravity_hooks.py](app/tests/test_antigravity_hooks.py)、[test_agent_hook_protocols.py](app/tests/test_agent_hook_protocols.py)、[test_agent_adapters.py](app/tests/test_agent_adapters.py) 与 [test_remote_mcp_integration.py](app/tests/test_remote_mcp_integration.py)；全量 Swift 1,014 项检查与 Python 252 项测试验证通过，已重编并原子安装 `/Applications/Ferret.app`。
-
-### 预览标注导出工具、右侧临时标注边栏与静默内置文档（2026-12-07 00:17:00 +08:00）
-
-- **顶部标注模式切换与 6 工具**：由 `gpt-6.2-sol high` 主实现、主代理独立审核并补齐两处体验优化（后台 `.accessory` 模式下点「标注」自动激活聚焦；单文件回看标注卡片时再次点击同卡返回原件）。新增 [PreviewAnnotationModels.swift](app/src/PreviewAnnotationModels.swift)、[PreviewAnnotationDrawing.swift](app/src/PreviewAnnotationDrawing.swift)、[PreviewAnnotationOverlay.swift](app/src/PreviewAnnotationOverlay.swift)、[PreviewAnnotationToolbar.swift](app/src/PreviewAnnotationToolbar.swift) 与 [PreviewPanelAnnotations.swift](app/src/PreviewPanelAnnotations.swift)，支持 `⌘E` 切入标注模式、椭圆/矩形/箭头/画笔/文字与**跨页连续递增编号圆点（①②③…，支持拖移位置与手柄缩放半径）**、4 色点、`⌘Z`/`⇧⌘Z` 撤回重做、`Esc` 取消、`⌘↩` 完成；进入时锁定窗口背景拖拽并禁用文件切换。
-- **分类型导出与 PNG 压缩**：[PreviewAnnotationExporter.swift](app/src/PreviewAnnotationExporter.swift) 支持图片原图合成、PDF 跨页标注并**仅导出有标注的页**（兼容旋转/裁切页）、无 JS 沙箱 WebView 冻结视口合成、Quick Look 通过 `QLThumbnailGenerator` 取静态底图（绝不触发屏幕录制权限弹窗）；输出统一压缩至长边 `≤ 1600 px`、`≤ 1.5 MB`（`1,572,864 B`）的合法 `.png`（不透明图自动去 Alpha）。
-- **右侧临时标注边栏与 1A 清理**：[PreviewAnnotationSidebar.swift](app/src/PreviewAnnotationSidebar.swift) 与 [PreviewAnnotationStore.swift](app/src/PreviewAnnotationStore.swift) 实现无标注时自动隐藏的 192 pt Liquid Glass 边栏，支持缩略图回看、向外拖出真实 `.png` 文件 URL、右键「复制图片（`.png` + `.fileURL`）/ 复制文件路径（`.string`）/ 在 Finder 显示 / 删除」与 `⌘C` 复制；临时文件存于 `0700` `~/Library/Caches/Ferret/annotations/<run-id>/`（带 `flock` + `O_NOFOLLOW` 启动残留清扫）；遵循 1A 语义：`Esc` 仅隐藏保留，点红叉关闭、清空全部、`preview_close(clear: true)` 或退出应用时清除临时 PNG。
-- **静默内置必要文档**：新增 [docs/FERRET_GUIDE.md](docs/FERRET_GUIDE.md)（含服务器直填 `~/.ssh/config` Host 名、免密预检、Agent 修改 `config.json` 规范、预览 MCP 与标注清理规则）及仓库副本 [docs/skills/ferret-preview/SKILL.md](docs/skills/ferret-preview/SKILL.md)，同步更新 [README.md](README.md) 与 [DESIGN.md](DESIGN.md)；[build.sh](app/scripts/build.sh) 静默打包上述文档及 `AGENT_ADAPTERS.md` 至 `Ferret.app/Contents/Resources/`（不在界面展示给用户）并强制校验。
-- **全量验收与实装**：`app/scripts/test.sh` 通过 **1,014 项 Swift 检查**（含 69 项标注检查、60 项预览检查、83 项图标检查）与 **256 项 Python 测试**；浅深色 2× 离屏预览（[preview-annotate-light.png](.cache/ui-liquid-glass/offscreen/preview-annotate-light.png) / [dark](.cache/ui-liquid-glass/offscreen/preview-annotate-dark.png)，1720×1240）与 680 pt 工具栏均通过目检；全部 `.swift`/`.py` 严格 UTF-8 且 ≤ 20,000 B，`git diff --check` 通过。已安装 `/Applications/Ferret.app`（严格验签通过，运行 PID `65367`，旧包备份 [Ferret.app-20261207-001552](app/.cache/backup/Ferret.app-20261207-001552)），实机 `ferret-preview` MCP 推图验证通过。
-
-### 动态控制栏图标、按对话分组隔离与文件预览 MCP（2026-12-06 22:00 – 23:12 +08:00）
-
-- **8 帧动态菜单栏雪貂**：[FerretIcon.swift](app/src/FerretIcon.swift) 与 [StatusBarController.swift](app/src/StatusBarController.swift) 提供 `20 × 18 pt` 模板动效（静态图 `1×/2×/3×` 与 `HEAD` 一致），有预览文件时 `0.16 s` 循环，空闲点击单次播完 1 轮，休眠/Reduce Motion 降级为 `2.5 pt` 圆点提醒图；对照图 [menubar-animated-frames.png](.cache/icon-ref/preview/menubar-animated-frames.png)。
-- **文件预览 MCP 与多对话隔离**：新增纯标准库 [scripts/preview_mcp/](scripts/preview_mcp/)（`preview_show` / `preview_list` / `preview_close`，25/100 MiB 上限与 `realpath` 敏感路径防逃逸），通过 [preview_component.py](scripts/remote_mcp/agents/preview_component.py) 与 [features.py](scripts/remote_mcp/agents/features.py) 纳入统一 Agent 管理；[PreviewIPCServer.swift](app/src/PreviewIPCServer.swift)（`0600` `preview.sock` + `getpeereid`）与 [PreviewSessionStore.swift](app/src/PreviewSessionStore.swift) / [PreviewSidebarViews.swift](app/src/PreviewSidebarViews.swift) 实现 `.popover` 同款悬浮窗、自动按 `<项目> · <客户端>` 会话隔离（`32 pt` 液态玻璃会话条、`group` 与 `allSessions`）及右键菜单「打开文件预览」；全局技能位于 `~/.agents/skills/ferret-preview/SKILL.md`。[独立复审](.cache/preview-mcp-review.md) 全清。
-
-### 统一可组合 Agent 适配器与控制栏视觉收口（2026-12-06 13:45 – 20:43 +08:00，已推送 `a400301`）
-
-- 将 Agent 集成与额度采集统一收编到 [registry.py](scripts/remote_mcp/agents/registry.py) / [base.py](scripts/remote_mcp/agents/base.py)（按需挂载 `mcp`/`hooks`/`quota`/`preview` 组件，额度 `schemaVersion: 2`）；Swift 侧全动态组件化渲染（[QuotaPayload.swift](app/src/QuotaPayload.swift)、[QuotaCardComponents.swift](app/src/QuotaCardComponents.swift)）、6 pt 进度条叠加 `3.5 × 10 pt` 液态玻璃匀速参考竖条（[QuotaPace.swift](app/src/QuotaPace.swift) / [QuotaProgressBar.swift](app/src/QuotaProgressBar.swift)）、14 pt 同心圆角滚动遮罩（[QuotaScrollView.swift](app/src/QuotaScrollView.swift)）；彻底移除静态 `Remote tree preview` 及 `.ferret/remote-tree.txt`。独立复审签字通过（[复审报告](.cache/unified-agent-review.md)），已推送 `main` @ `a400301`。
-
-### 2026-12-05 阶段摘要：原生 Liquid Glass 与 Agent 直连集成（2026-12-05 15:22 – 17:51 +08:00）
-
-- **原生 Liquid Glass**：浮动侧栏、Hero 徽章、状态栏顶栏与主按钮采用 macOS 26/27 `NSGlassEffectView` / `NSGlassEffectContainerView`（macOS 13–25 回退 `NSVisualEffectView`），透明标题栏与统一工具栏定位交通灯，独立复审 6 项全清。[设计约定](DESIGN.md) · [复审记录](.cache/liquid-glass-review.md)
-- **Agent 直连集成**：移除旧 Magpie 集成依赖，改为 Python 动态注册表直接管理 Antigravity、Codex、DSH、MiniMax Code、ZCode（默认 `project` 范围，DSH 须显式选 `global`），旧 Magpie 确认解绑且兼容清理本机 12 处旧条目；独立复审 12 项全清。[适配器契约](docs/AGENT_ADAPTERS.md) · [复审报告](.cache/agent-manager-review.md)
-- **图标放大（2026-12-04 17:22 +08:00）**：Dock 雪貂等比放大 22% 并居中，菜单栏 20 × 18 pt 模板同步校验。[矢量源码](app/src/FerretIcon.swift) · [图标](app/assets/AppIcon.icns)
 
 ## 关键文件
 
@@ -72,6 +92,8 @@ Ferret 已完成精简改造，保留四块能力：远端工作区、服务器�
 | [WorkspaceActions.swift](app/src/WorkspaceActions.swift) | 镜像创建/删除/缓存/目录，配置保存走 `persistConfig` |
 | [ProxyHealth.swift](app/src/ProxyHealth.swift) / [ProxyProbe.swift](app/src/ProxyProbe.swift) | ds-flash-2 编写的代理识别、路由解析与探测实现 |
 | [app/scripts/build.sh](app/scripts/build.sh) | 干净暂存包、打包图标/remote_mcp/preview_mcp/remote_plugin/quota 与静默内置文档；暂存签名后替换 |
+| [agent_launcher.py](scripts/codex_switch/agent_launcher.py) | `codex`/`agy`/`mcode` 统一 Herdr 启动器；Codex 切号恢复，`agy`/`mcode` 进程登记与沙箱识别 |
+| [BalancePreferences.swift](app/src/BalancePreferences.swift) | 「设置 → 余额弹窗」本地模型管理开关（`ferret.localModelManagement`），联动 `QuotaPopoverContent` |
 | [docs/FERRET_GUIDE.md](docs/FERRET_GUIDE.md) | 静默内置参考手册（服务器配置与免密约定、预览 MCP、标注工具与清理策略） |
 | [app/scripts/install.sh](app/scripts/install.sh) | 备份完整旧包，目标旁暂存签名/校验后原子替换，失败回滚 |
 | [app/scripts/test.sh](app/scripts/test.sh) | 编译配置/SSH/代理/额度/服务器计划 Swift 测试 + `python3 -B unittest` |
@@ -92,8 +114,7 @@ Ferret 已完成精简改造，保留四块能力：远端工作区、服务器�
 
 ## 未决与下一步
 
-1. **启用 `ferret-preview` MCP**：打开 Ferret 主窗口 → **Agent 集成管理**，为需要的 Agent（Antigravity / Codex / DSH / MiniMax / ZCode）打开右侧「文件预览 MCP」开关即可在所有本机与远端 CLI/TUI 对话中使用；也可右键顶部状态栏图标随时点击「打开文件预览」。
-2. **Git 提交与推送**：上一已推送基线为 `eb2967e`；本轮「取消远端镜像 Hook 的本地 Shell 拦截、收窄各 Agent matcher」改动及对应单测尚未提交到 GitHub，实机体验满意后可按 `git-commit` 提交推送。
+1. **Git 提交与推送**：上一已推送基线为 `058f010`；本轮预览防误拖窗口与触摸板缩放手势改动待用户确认后可按 `git-commit` 提交推送。
 
 ## 历史
 

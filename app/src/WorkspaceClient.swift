@@ -39,6 +39,7 @@ struct WorkspaceOperationResult: Decodable {
 }
 
 struct WorkspaceCreateResult: Decodable {
+    let reused: Bool?
     let id: String
     let name: String
     let serverName: String
@@ -84,6 +85,7 @@ func workspaceCLIScriptPath() -> String {
 }
 
 struct WorkspaceFailure: LocalizedError {
+    var code: String? = nil
     let message: String
     var errorDescription: String? { message }
 }
@@ -171,18 +173,20 @@ struct WorkspaceClient {
             return report
         }
         if let reply = try? decoder.decode(WorkspaceErrorReply.self, from: output.stdout) {
-            throw WorkspaceFailure(message: reply.message)
+            throw WorkspaceFailure(code: reply.code, message: reply.message)
         }
         throw WorkspaceFailure(message: output.failureMessage)
     }
 
     private struct WorkspaceErrorReply: Decodable {
+        let code: String?
         let message: String
 
         private enum CodingKeys: String, CodingKey { case error, agentDetach }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            code = try? container.decode(AgentDetail.self, forKey: .error).code
             let base: String
             if let text = try? container.decode(String.self, forKey: .error) {
                 base = text
@@ -210,11 +214,13 @@ enum WorkspaceProcess {
         }
     }
 
-    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval) throws -> Output {
+    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval, input: Data? = nil) throws -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
+        let writer = input.map { _ in Pipe() }
+        if let writer { process.standardInput = writer }
+        else { process.standardInput = FileHandle.nullDevice }
         let stdout = Pipe()
         let stderr = Pipe()
         process.standardOutput = stdout
@@ -234,6 +240,12 @@ enum WorkspaceProcess {
             }
         }
         try process.run()
+        if let writer, let input {
+            DispatchQueue.global(qos: .utility).async {
+                defer { try? writer.fileHandleForWriting.close() }
+                try? writer.fileHandleForWriting.write(contentsOf: input)
+            }
+        }
         try? stdout.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
         var output = Data()

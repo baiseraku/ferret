@@ -144,7 +144,7 @@ class TransportTests(MirrorFixture):
         self.assertEqual(result["matches"], [{"path": "included.txt", "line": 2, "text": "needle"}])
 
     def test_remote_files_and_foreground_commands(self):
-        workspace = self.create()
+        workspace = self.create(sandbox="full-access")
         remote_ops.remote_fs_op(workspace, "mkdir", "lib")
         remote_ops.remote_write(workspace, "lib/file.txt", "first\nneedle needle\nlast\n")
         path = self.remote / "lib/file.txt"
@@ -206,7 +206,7 @@ class TransportTests(MirrorFixture):
 
 class JobTests(MirrorFixture):
     def test_detached_job_exit_and_tail(self):
-        workspace = self.create()
+        workspace = self.create(sandbox="full-access")
         program = remote_ops._program("remote_commands.py").replace(
             'JOB_HOME = Path.home() / ".cache/ferret-jobs"', f"JOB_HOME = Path({str(self.state / 'jobs')!r})")
         with patch.object(remote_ops, "_program", return_value=program):

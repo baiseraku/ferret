@@ -79,12 +79,16 @@ def regular_file(path):
 
 def read_file(path, offset=0, limit=None, max_bytes=120000):
     with regular_file(path) as file:
-        for _ in range(offset):
+        budget = 64 * 1024 * 1024
+        while offset:
             part = file.readline(65536)
-            while part and not part.endswith(b"\n"):
-                part = file.readline(65536)
             if not part:
                 break
+            budget -= len(part)
+            if budget < 0:
+                raise ValueError("Offset exceeds 64 MiB scan budget")
+            if part.endswith(b"\n"):
+                offset -= 1
         buffer = bytearray()
         lines = 0
         while limit is None or lines < limit:
@@ -275,6 +279,8 @@ def rg_search(executable, path, pattern, literal, max_matches, deadline):
                         if process.wait(timeout=max(0.01, remaining)) not in (0, 1):
                             return None
                         return matches, False, False
+                    if len(pending) > 2097152:
+                        return matches, True, False
                     lines = (pending + data).split(b"\n")
                     pending = lines.pop()
                     for line in lines:
@@ -288,7 +294,7 @@ def rg_search(executable, path, pattern, literal, max_matches, deadline):
                         if filename.startswith("./"):
                             filename = filename[2:]
                         matches.append({"path": filename, "line": match["line_number"],
-                                        "text": match["lines"].get("text", "").rstrip("\r\n")})
+                                        "text": match["lines"].get("text", "").rstrip("\r\n")[:2000]})
                         if len(matches) >= max_matches:
                             return matches, True, False
         except subprocess.TimeoutExpired:
@@ -323,6 +329,8 @@ def grep_search(executable, path, pattern, literal, max_matches, deadline):
                         if process.wait(timeout=max(0, deadline - time.monotonic())) not in (0, 1) or pending:
                             return None
                         return matches, False, False
+                    if len(pending) > 2097152:
+                        return matches, True, False
                     pending.extend(data)
                     start = 0
                     while True:
@@ -434,6 +442,18 @@ def search(path, pattern, literal=False, max_matches=100, timeout=10):
 
 
 def handle(action, args, stdin):
+    if action == "documents":
+        docs = {}
+        for name in args["names"]:
+            path = guarded(Path(args["base"]) / name, args["base"])
+            info = stat_path(path)
+            docs[name] = ""
+            if info and info["type"] == "file":
+                result = read_file(path, max_bytes=args["max_bytes"])
+                if result["truncated"]:
+                    raise ValueError(f"Document too large: {name}")
+                docs[name] = result["text"]
+        return docs
     if action == "stat_many":
         return stat_many(**args)
     root = args.pop("root", None)

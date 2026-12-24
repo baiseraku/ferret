@@ -4,10 +4,10 @@ private final class WorkspaceListDocument: AdaptiveView {
     override var isFlipped: Bool { true }
 }
 
-/// 工作区页：双列 Bento 概览卡 + 远端镜像卡片列表。
+/// 工作区页：镜像概览卡 + 远端镜像卡片列表。
 final class WorkspaceSettingsView: NSView {
     let bento: WorkspaceBentoView
-    let showAll = NSButton(checkboxWithTitle: "显示全部服务器镜像", target: nil, action: nil)
+    let showAll = NSButton(checkboxWithTitle: "所有服务器", target: nil, action: nil)
     private let createMirror: TintButton
     private let clearAll: NSButton
     private let list = NSStackView()
@@ -28,7 +28,7 @@ final class WorkspaceSettingsView: NSView {
         showAll.target = target
         showAll.action = #selector(AppDelegate.reloadWorkspaceList)
         showAll.font = .systemFont(ofSize: 12)
-        let listTitle = makeLabel("远端镜像列表", size: 13, weight: .semibold)
+        let listTitle = makeLabel("远端镜像", size: 13, weight: .semibold)
         listTitle.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         let primary = glassGroup([glassControl(createMirror, tint: Theme.primaryFill)])
         let listToolbar = NSStackView(views: [listTitle, NSView(), showAll, clearAll, primary])
@@ -100,7 +100,7 @@ final class WorkspaceSettingsView: NSView {
             row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
         if workspaces.isEmpty {
-            let message = target.config.servers.isEmpty ? "还没有服务器，添加后即可创建远端镜像" : "这台服务器还没有远端镜像"
+            let message = target.config.servers.isEmpty ? "请先添加服务器" : "暂无远端镜像"
             let label = makeLabel(message, color: Theme.mutedText)
             list.addArrangedSubview(label)
             label.heightAnchor.constraint(equalToConstant: 50).isActive = true
@@ -113,10 +113,6 @@ final class WorkspaceSettingsView: NSView {
         bento.showTotal(stats, error: error)
         let byPath = Dictionary(stats?.map { ($0.mirrorPath, $0) } ?? [], uniquingKeysWith: { first, _ in first })
         for (path, row) in rows { row.showStats(byPath[path], failed: error != nil) }
-    }
-
-    func showAgents(_ status: AgentStatusReply?, error: String? = nil) {
-        bento.showAgents(status, error: error)
     }
 
     func updateControls(_ target: AppDelegate) {

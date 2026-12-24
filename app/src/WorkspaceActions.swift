@@ -79,7 +79,8 @@ extension AppDelegate {
         controller.loadHome()
     }
 
-    private func createWorkspace(_ server: SavedServer, root: String, path: String, sandbox: String) {
+    func createWorkspace(_ server: SavedServer, root: String, path: String, sandbox: String,
+                         completion: ((WorkspaceCreateResult?, String?) -> Void)? = nil) {
         guard beginWorkspaceOperation("正在创建远端镜像…") else { return }
         workspaceCreatingHost = server.probeHost
         let client = workspaceClient
@@ -89,7 +90,16 @@ extension AppDelegate {
                          "--config", CONFIG_FILE]
         client.perform({
             if let existing, try client.mirrorPathExists(existing.localPath) {
+                if existing.sandbox != sandbox {
+                    throw WorkspaceFailure(code: "SANDBOX_CONFLICT",
+                                           message: "已有镜像权限为 \(existing.sandbox)，与请求的 \(sandbox) 不符。")
+                }
                 throw WorkspaceFailure(message: "该远端目录已有镜像：\(existing.localPath)")
+            }
+            // The interactive picker already enumerated the directory. Verify MCP input too.
+            if completion != nil {
+                _ = try client.run([RemoteDirEntry].self,
+                                   ["list-remote", "--host=\(server.probeHost)", "--path", path], timeout: 40)
             }
             return try client.run(WorkspaceCreateResult.self, arguments, timeout: 200)
         }) { [weak self] result in
@@ -104,17 +114,21 @@ extension AppDelegate {
                 list.append(mirror)
                 candidate.workspaces = list
                 if let error = self.persistConfig(candidate) {
+                    completion?(nil, "config_save_failed")
                     self.endWorkspaceOperation("镜像已创建，但配置保存失败", notes: [error])
                     return
                 }
+                completion?(created, nil)
                 self.reloadWorkspaceList()
                 self.refreshWorkspaceSizes()
-                self.endWorkspaceOperation("已创建镜像 \(mirror.name)", notes: [
+                let action = created.reused == true ? "已重新登记镜像" : "已创建镜像"
+                self.endWorkspaceOperation("\(action) \(mirror.name)", notes: [
                     created.docsError.map { "首次刷新规则失败，可用「刷新规则」重试：\($0)" },
                     Self.agentSyncNote(created.agentSync),
                 ])
                 self.refreshWorkspaceAgentStatus()
             case .failure(let error):
+                completion?(nil, (error as? WorkspaceFailure)?.code)
                 self.endWorkspaceOperation("创建镜像失败", notes: [error.localizedDescription])
             }
         }

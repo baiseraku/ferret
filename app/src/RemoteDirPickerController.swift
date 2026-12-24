@@ -5,6 +5,11 @@ enum WorkspaceSandbox: String, CaseIterable {
     case readOnly = "read-only"
     case fullAccess = "full-access"
 
+    var pickerLabel: String {
+        let note = self == .fullAccess ? "可按远端账号权限执行命令" : "禁止执行命令"
+        return "\(label) (\(rawValue)) · \(note)"
+    }
+
     var label: String {
         switch self {
         case .workspaceWrite: return "工作区写"
@@ -79,8 +84,9 @@ final class RemoteDirPickerController: NSWindowController, NSTableViewDataSource
         pathField.cell?.usesSingleLineMode = true
         pathField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         pathField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sandbox.addItems(withTitles: WorkspaceSandbox.allCases.map { "\($0.label) (\($0.rawValue))" })
+        sandbox.addItems(withTitles: WorkspaceSandbox.allCases.map(\.pickerLabel))
         sandbox.setAccessibilityLabel("权限围栏")
+        sandbox.toolTip = "工作区写只约束文件写入，不限制读取。全放行按远端账号权限执行命令，可访问工作区外路径。"
 
         for label in [remotePreview, localPreview, feedback] {
             label.font = .systemFont(ofSize: 12)

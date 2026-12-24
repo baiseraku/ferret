@@ -8,6 +8,7 @@ from .formats.json_config import JsonEntry, JsonHookGroups, object_at
 from .hook_protocol import AliasedHookProtocol
 from .native_components import HookComponent, MCPComponent
 from .preview_component import PreviewComponent
+from .manage_component import ManageComponent
 
 
 class ZCodeAdapter(AgentAdapter):
@@ -18,6 +19,7 @@ class ZCodeAdapter(AgentAdapter):
 
     def mount_components(self):
         self.attach("preview", PreviewComponent(self, self._mcp_target))
+        self.attach("manage", ManageComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target, prepare=self._clear_mcp_alternates))
         self.attach("hooks", HookComponent(self, self._hook_target, prepare=self._clear_hook_alternate,
                                            protocol=AliasedHookProtocol(), trust_scopes=("project",)))

@@ -6,9 +6,19 @@ Ferret 是一个 macOS 工具，支持以下操作。
 2. 添加、编辑、删除 SSH 服务器记录（直接填 `~/.ssh/config` 里的 `Host` 名即可）；
 3. 展示本机网络代理是否通畅；
 4. 在菜单栏面板查看 DeepSeek、Codex、Antigravity 和 MiniMax 的额度状态；
-5. 提供悬浮文件预览 MCP（`ferret-preview`）、多对话分组隔离与一键标注导出 PNG 边栏。
+5. 在「Agent 协作」切换原生、桌面端、Herdr 或 T3Code（共享 Codex 登录），使用 Codex 主会话预建 Codex 对话、派发任务和让同项目 helper 互发消息，见[使用说明](docs/FERRET_GUIDE.md#6-agent-协作)。
+6. 提供悬浮文件预览 MCP（`ferret-preview`）、多对话分组隔离与一键标注导出 PNG 边栏。
 
 界面瘦身之后，主窗口直接打开远端工作区；服务器只是工作区的绑定键，SSH 的 HostName、端口、用户名、密钥和跳板全部交给 OpenSSH 配置。
+
+## 新电脑上的 Agent 设置
+
+1. 打开「设置 → 技能库」，点「安装缺失项」。批量安装只补齐本机管理。文件预览由「设置 → Agent 集成 → 文件预览」总开关管理。打开时为已安装的 Agent 注册预览 MCP 并安装共享的 `ferret-preview` 技能，关闭时一起移除，重开 Agent 会话生效。发现同名技能有本地修改时保留原配置。协作技能和 MCP 随「Agent 协作」顶部模式切换，桌面子代理技能只安装到 Codex 配置目录，通用技能目录为 `~/.agents/skills`。远程工作区技能仅在镜像内生效。新建镜像时自动安装到镜像的 `.agents/skills/ferret-remote/SKILL.md`，已有镜像可通过「刷新规则」同步。已有全局副本可在技能库中单独移除。Herdr 另需 hc 和可用模板，技能库不会改写外部模板。
+2. 在「Agent 集成」给可信客户端单独打开「本机管理」。它是全局 stdio 服务 `ferret-manage`，与远程工作区、预览和子代理分别注册。重开 Agent 会话。未读取通用目录的客户端需按其技能发现规则导入。
+3. 其他支持 stdio 的客户端可使用 `/usr/bin/python3 -u /Applications/Ferret.app/Contents/Resources/manage_mcp/server.py`。账号和额度查询可独立运行。列出服务器、创建镜像与切号需要启动 Ferret。
+4. 更新或移除单项技能前，应用会将原目录移到 `~/Library/Application Support/Ferret/SkillBackups/`。内容不同可能来自本地修改。批量安装只补缺，路径冲突时跳过。
+
+工具参数见[管理技能](docs/skills/ferret-manage/SKILL.md)。切换账号可能重启 Codex 和受管终端。写操作返回任务 ID，用 `ferret_job` 查询完成情况，最近 32 个任务只保存在当前应用进程内。管理接口仅允许已保存服务器和 read-only、workspace-write 两种模式。两者均禁止启动远端命令和终止后台任务。workspace-write 限制文件写入路径，不限制读取范围。仅在图形界面明确选择 full-access 后才能按远端账号权限运行命令。
 
 ## 功能
 
@@ -23,7 +33,7 @@ Ferret 是一个 macOS 工具，支持以下操作。
 ### 远端工作区
 
 - 保留镜像根目录、按服务器筛选、新建远端镜像、打开目录、远端终端、刷新规则、清缓存和彻底删除。
-- “Agent 集成管理”直接管理本机 Agent 的 Ferret MCP 与 Hook。默认仅对镜像项目生效，也可按 Agent 明确选择全局。
+- 侧边栏「设置」统一管理本机 Agent 的 Ferret MCP 与 Hook。默认仅对镜像项目生效，也可按 Agent 明确选择全局。
 - Antigravity、Codex、MiniMax Code 和 ZCode 支持项目级配置。DSH 原生后端仅支持全局 MCP。界面按实际能力显示可选范围。
 - “同步镜像”重试项目配置。发现旧集成时，可从同一面板解绑旧 Magpie 注册。
 - 服务器列表为空时默认展示全部镜像，并禁用「新建远端镜像」。
@@ -42,7 +52,33 @@ Ferret 是一个 macOS 工具，支持以下操作。
 - 存在预览文件时菜单栏雪貂切换为 8 帧轻量动态图标（遵循系统减弱动态效果与休眠暂停）；点击图标时播放一次完整动画。
 - 面板顶部是刷新、打开主窗口、退出；下方两行显示当前服务器 SSH 和本机代理状态。
 - 四张额度卡显示 DeepSeek 官方余额、Codex 额度窗口、Antigravity 模型组额度和 MiniMax 周额度，带当前周期时间进度参考线。
+- Codex 任一额度窗口低于 10% 时，菜单栏会提示切号。桌面端和受管 CLI 共用切换按钮，桌面任务由 Codex 自行管理，详见[切换说明](docs/FERRET_GUIDE.md#菜单栏切换账号)。
+- 滚动到底部可查看本地 Qwen4 服务、权重加载状态、显存和上次生成速度。面板打开时每 15 秒查询一次，顶部刷新也会查询。待命表示服务仍在运行，可直接接收请求。停止会中断生成并释放模型显存。
+- 控制配置位于 `~/Library/Application Support/Ferret/qwen-control.json`（权限 600）。JSON 字段 `url` 填控制接口根地址，`token` 填控制令牌。当前 HTTP 转发会明文传输令牌，支持改为 HTTPS 地址。
 - 悬浮预览面板支持图片、PDF、安全无 JS 沙箱 HTML/Markdown/文本与 Quick Look，多对话自动分组隔离，并内置标注模式（`⌘E`，椭圆/矩形/箭头/画笔/可拖移缩放自动编号/文字），完成后自动导出压缩 PNG（长边 `≤ 1600 px`、`≤ 1.5 MB`）至右侧临时边栏供拖拽或右键复制给 Agent。
+
+### 本机只读额度 API
+
+Ferret 启动时立即采集一次额度，之后每 60 秒自动采集，关闭主窗口后继续运行。系统休眠时暂停，唤醒、手动刷新或切号后立即采集并重新计时。各卡的有效期为 60 秒。
+
+所有协作模式都提供 HTTP over Unix socket。只允许能访问该套接字的当前 macOS 用户进程读取，目录权限为 0700，套接字权限为 0600。无需 MCP 或服务商密钥，不监听 TCP 端口。
+
+```sh
+socket="$HOME/Library/Application Support/Ferret/quota/read.sock"
+curl --unix-socket "$socket" http://localhost/v1/quotas
+curl --unix-socket "$socket" http://localhost/v1/quotas/codex
+```
+
+支持 `deepseek`、`codex`、`agy`、`minimax`。仅支持 GET。未知路径返回 404，缓存缺失或整体格式错误返回 503。Ferret 退出后也可用命令行读取同一份快照，去掉 `--provider codex` 即返回全部。
+
+```sh
+/usr/bin/python3 -I -B /Applications/Ferret.app/Contents/Resources/quota/reader.py --provider codex
+```
+
+- 两种接口均返回 JSON，顶层包含 `version`（当前为 1）、`generatedAt` 和 `cards` 数组。单项查询也保留数组。命令行失败时输出错误 JSON 并以非零状态退出。
+- 每张卡包含 `id`、`title`、`plan`、`status`、`errorCode`、`sampledAt`、`checkedAt`、`expired`、`balances`、`windows`。所有时间均为 UTC。仅当 `status` 为 `fresh` 且 `expired` 为 false 才在缓存有效期内。其他状态包括 `stale`、`error` 和 `unavailable`。
+- 余额用 `currency` 和十进制字符串 `total` 表示。额度窗口用 `groupId` 和 `id` 联合区分。百分比 `remainingPercent`、`usedPercent` 范围为 0 到 100。可用时还会返回 `resetsAt`、`remainingCount`、`totalCount`。null 表示未知。
+- 读取接口本身只返回最近保存的菜单栏数据，不额外联网，也不枚举账号库。切号后请等待新一轮采集完成。需要每个 Codex 账号的实时查询时使用管理 MCP。
 
 ## 组件
 
@@ -50,6 +86,7 @@ Ferret 是一个 macOS 工具，支持以下操作。
 | --- | --- |
 | `app/` | Swift + AppKit 图形界面（`Ferret.app`） |
 | `scripts/remote_mcp/` | 工作区 CLI、Agent 适配器、远端 MCP 服务、镜像绑定与缓存 |
+| `scripts/codex_mcp/` | 独立的桌面协作 MCP、会话记录与项目消息 |
 | `scripts/preview_mcp/` | 文件预览 MCP 服务（`preview_show` / `preview_list` / `preview_close`） |
 | `scripts/quota/` | 额度采集、缓存与 NDJSON 流式输出 |
 | `scripts/remote_plugin/` | 工作区 Hook 入口及客户端协议 |

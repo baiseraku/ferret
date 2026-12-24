@@ -251,6 +251,18 @@ class Manager:
                 adapter.id for adapter in supported if adapter.detect()
             ]
             legacy = self._legacy(paths)
+            if feature == "preview":
+                from .preview_component import apply_preview
+                if scope not in (None, "global"):
+                    raise AgentError("UNSUPPORTED_SCOPE", "文件预览只支持全局范围。")
+                try:
+                    targets, changed = apply_preview(self, enabled, selected, config)
+                    results = [result(key, "applied" if changed else "unchanged") for key in targets]
+                except AgentError as error:
+                    results = [result("preview", "failed", failure(error))]
+                config = json_object(Transaction().read(self.config_path))
+                return self._reply(config, paths, results=results, legacy=legacy, mirror_issues=issues,
+                                   ok=all(item["outcome"] != "failed" for item in results))
             results = []
             for agent in ids:
                 adapter = self.adapters[agent]

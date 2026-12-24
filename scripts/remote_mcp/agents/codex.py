@@ -9,6 +9,7 @@ from .formats.toml_config import TomlMCP, contains_inline_hook
 from .quota_component import QuotaComponent, credential_modified, profile_matches
 from .native_components import HookComponent, MCPComponent
 from .preview_component import PreviewComponent
+from .manage_component import ManageComponent
 
 
 class CodexAdapter(AgentAdapter):
@@ -19,6 +20,7 @@ class CodexAdapter(AgentAdapter):
 
     def mount_components(self):
         self.attach("preview", PreviewComponent(self, self._mcp_target))
+        self.attach("manage", ManageComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target, prepare=self._check_inline_hook))
         self.attach("hooks", HookComponent(self, self._hook_target, trust_scopes=("project", "global")))
         self.attach("quota", CodexQuota(self))

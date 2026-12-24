@@ -35,17 +35,39 @@ cp "${ROOT}/assets/AppIcon.icns" "${STAGE}/Contents/Resources/AppIcon.icns"
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude 'test_*.py' --exclude 'tests/' \
   "${ROOT}/../scripts/quota/" "${STAGE}/Contents/Resources/quota/"
 [ -f "${STAGE}/Contents/Resources/quota/cli.py" ] || { echo "quota/cli.py 未打包，拒绝发布" >&2; exit 1; }
-mkdir -p "${STAGE}/Contents/Resources/docs" "${STAGE}/Contents/Resources/skills/ferret-preview"
+[ -d "${ROOT}/../scripts/codex_switch" ] || { echo "缺少 scripts/codex_switch，拒绝发布" >&2; exit 1; }
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude 'test_*.py' --exclude 'tests/' \
+  "${ROOT}/../scripts/codex_switch/" "${STAGE}/Contents/Resources/codex_switch/"
+t3_bin="${STAGE}/Contents/Resources/codex_switch/t3-bin"
+mkdir -p "$t3_bin"
+for agent in codex agy claude mcode; do
+  /usr/bin/install -m 755 "$ROOT/../scripts/codex_switch/t3_entry.sh" "$t3_bin/$agent"
+done
+for module in __init__ mode t3_idle t3code vault quota_probe sessions notify launcher agent_launcher helper_options helper_checks session_hook login_flow cli; do
+  [ -f "${STAGE}/Contents/Resources/codex_switch/${module}.py" ] || { echo "codex_switch/${module}.py 未打包" >&2; exit 1; }
+done
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
+  "${REPO}/scripts/codex_mcp/" "${STAGE}/Contents/Resources/codex_mcp/"
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
+  "${REPO}/scripts/manage_mcp/" "${STAGE}/Contents/Resources/manage_mcp/"
+mkdir -p "${STAGE}/Contents/Resources/docs"
+/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
+  "${REPO}/docs/skills/" "${STAGE}/Contents/Resources/skills/"
+for skill in ferret-manage ferret-preview ferret-helpers ferret-remote herdr-helper; do
+  test -s "${STAGE}/Contents/Resources/skills/${skill}/SKILL.md"
+done
+test -s "${STAGE}/Contents/Resources/skills/herdr-helper/scripts/launch.py"
 cp "${REPO}/README.md" "${STAGE}/Contents/Resources/docs/"
+test -s "${STAGE}/Contents/Resources/skills/herdr-helper/scripts/install.py"
+cp "${REPO}/docs/NEW_MAC.md" "${STAGE}/Contents/Resources/docs/"
 cp "${REPO}/docs/FERRET_GUIDE.md" "${STAGE}/Contents/Resources/docs/"
 cp "${REPO}/docs/AGENT_ADAPTERS.md" "${STAGE}/Contents/Resources/docs/"
-cp "${REPO}/docs/skills/ferret-preview/SKILL.md" "${STAGE}/Contents/Resources/skills/ferret-preview/"
-for doc in docs/README.md docs/FERRET_GUIDE.md docs/AGENT_ADAPTERS.md skills/ferret-preview/SKILL.md; do
+for doc in docs/NEW_MAC.md docs/README.md docs/FERRET_GUIDE.md docs/AGENT_ADAPTERS.md skills/ferret-preview/SKILL.md; do
   [ -f "${STAGE}/Contents/Resources/${doc}" ] || { echo "${doc} 未打包" >&2; exit 1; }
 done
 
 AGENTS="${STAGE}/Contents/Resources/remote_mcp/agents"
-for module in __init__ base registry native_components hook_protocol quota_component preview_component features manager cli config_io antigravity codex dsh minimax zcode legacy_magpie legacy_projections; do
+for module in __init__ base registry native_components hook_protocol quota_component manage_component preview_component features manager cli config_io antigravity codex dsh minimax zcode legacy_magpie legacy_projections; do
   [ -f "${AGENTS}/${module}.py" ] || { echo "agents/${module}.py 未打包" >&2; exit 1; }
 done
 for module in __init__ json_config toml_config yaml_config; do
@@ -57,7 +79,19 @@ done
   cd "${STAGE}/Contents/Resources"
   /usr/bin/python3 -E -s -B -c '
 import quota.cli
+import codex_mcp.server
+import codex_switch.cli
+import codex_switch.vault
+import codex_switch.quota_probe
+import codex_switch.sessions
+import codex_switch.notify
+import codex_switch.launcher
+import codex_switch.agent_launcher
+import codex_switch.helper_checks
+import codex_switch.session_hook
+import codex_switch.login_flow
 import preview_mcp.server
+import manage_mcp.server
 import remote_mcp.agents.preview_component
 import remote_mcp.agents.legacy_magpie
 import remote_mcp.workspace_cli
@@ -81,6 +115,15 @@ cat > "${STAGE}/Contents/Info.plist" <<'PLIST'
   <key>CFBundleShortVersionString</key><string>1.0.1</string>
   <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <!-- Qwen relay currently exposes HTTP only. Keep ATS enabled for all other hosts. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>8.138.175.116</key>
+      <dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+    </dict>
+  </dict>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>

@@ -1,5 +1,7 @@
 """Render and refresh local agent instructions for a remote mirror."""
 
+import hashlib
+from pathlib import Path
 import re
 import stat
 
@@ -18,13 +20,17 @@ def _marker(marker):
     return re.compile(r"(?m)^" + re.escape(marker) + r"[ \t]*(?:\r?\n|$)")
 
 
+class MarkerError(ValueError):
+    pass
+
+
 def _section(text, begin, end):
     starts = list(_marker(begin).finditer(text))
     ends = list(_marker(end).finditer(text))
     if not starts and not ends:
         return None
     if len(starts) != 1 or len(ends) != 1 or starts[0].end() > ends[0].start():
-        raise ValueError(f"Unbalanced or duplicate Ferret markers: {begin}")
+        raise MarkerError(f"Unbalanced or duplicate Ferret markers: {begin}")
     return starts[0].start(), ends[0].end()
 
 
@@ -49,16 +55,14 @@ def managed_block(workspace):
         f"Pass \x60workspace=\"{workspace.mirror_dir}\"\x60 to the Ferret MCP tools.\n\n"
         "- Browse and read with \x60remote_list_dir\x60, \x60remote_stat\x60, \x60remote_read\x60 and \x60remote_search\x60.\n"
         "- Change files with \x60remote_write\x60, \x60remote_edit\x60 and \x60remote_fs_op\x60.\n"
-        "- Run commands with \x60remote_exec\x60 and manage background runs with \x60remote_job\x60.\n"
+        "- Only full-access allows commands. Run approved commands with \x60remote_exec\x60 and manage background runs with \x60remote_job\x60.\n"
+        "- Only with full-access, download external data, packages, or files directly on the remote server via \x60remote_exec\x60 or \x60remote_job\x60, "
+        "rather than downloading locally and uploading with \x60remote_cache_push\x60.\n"
         "- Transfer selected files with \x60remote_cache_pull\x60 and \x60remote_cache_push\x60. "
         "Confirm the binding with \x60remote_info\x60.\n"
-        "- When referencing or showing remote documents (\x60.md\x60, \x60.html\x60, \x60.pdf\x60, code, tables) "
-        f"or images (\x60.png\x60, \x60.jpg\x60, \x60.svg\x60) in a reply, first pull them into \x60{workspace.cache_dir}\x60 "
-        "with \x60remote_cache_pull\x60, whose \x60localPaths\x60 maps each relative path to its local absolute path, "
-        "or use the \x60localPath\x60 returned by \x60remote_write\x60 or \x60remote_edit\x60. Then link or embed that "
-        f"local absolute path under \x60{workspace.cache_dir}\x60, e.g. \x60![alt](<localPath>)\x60 for images and "
-        "\x60[name](<localPath>)\x60 for documents or PDFs. Never emit unopenable remote paths like "
-        f"\x60{workspace.remote_path}/...\x60 as clickable links.\n\n"
+        "- Cite remote files as plain workspace-relative paths. Do not pull files merely to mention them. "
+        "Only transfer files for requested local use or follow the active ferret-preview skill for previews. "
+        "Never emit unopenable remote paths as clickable links.\n\n"
         "Do not run local Bash to inspect or execute remote code or treat this mirror as the full remote repository. "
         f"Keep every local preview, temporary file and cached copy inside \x60{workspace.cache_dir}\x60.\n"
         f"{END}\n"
@@ -89,27 +93,69 @@ def merge_document(existing, header, source):
     return header + merged + existing
 
 
+def sync_remote_skill(mirror):
+    """Refresh only our own project skill. Preserve locally edited copies."""
+    resources = Path(__file__).resolve().parents[1]
+    source = resources / "skills/ferret-remote/SKILL.md"
+    if resources.name == "scripts":
+        source = resources.parent / "docs/skills/ferret-remote/SKILL.md"
+    content = source.read_bytes()
+    folder = mirror
+    for part in (".agents", "skills", "ferret-remote"):
+        folder = binding.real_child(folder, part, create=True)
+    target = folder / "SKILL.md"
+    stamp = binding.real_child(mirror, ".ferret") / "remote-skill.sha256"
+    for file in (target, stamp):
+        if file.is_symlink() or (file.exists() and not file.is_file()):
+            raise ValueError(f"技能文件路径冲突：{file}")
+    if target.exists():
+        previous = target.read_bytes()
+        if previous == content:
+            return
+        if not stamp.exists() or stamp.read_bytes() != hashlib.sha256(previous).hexdigest().encode():
+            raise ValueError("镜像内已有自定义 ferret-remote 技能，已保留原文件。")
+    mirror_fs.write_local(mirror, target, content, mode=0o644)
+    mirror_fs.write_local(mirror, stamp, hashlib.sha256(content).hexdigest().encode())
+
+
+def _local_docs(mirror):
+    snapshot = {}
+    for name in DOC_NAMES:
+        path = mirror / name
+        if path.is_symlink():
+            raise ValueError(f"Mirror instruction file cannot be a symlink: {path}")
+        snapshot[name] = (path.read_bytes().decode(), stat.S_IMODE(path.stat().st_mode)) if path.exists() else ("", None)
+    return snapshot
+
+
 def refresh_docs(workspace):
     mirror = workspace.mirror_dir
     control = binding.real_child(mirror, ".ferret")
     with binding.directory_lock(control):
-        documents = []
-        header = managed_block(workspace)
-        for name in DOC_NAMES:
-            path = mirror / name
-            if path.is_symlink():
-                raise ValueError(f"Mirror instruction file cannot be a symlink: {path}")
-            existing = path.read_bytes().decode("utf-8") if path.exists() else ""
-            mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
-            info = remote_ops.doc_stat(workspace, name)
-            if info and info["type"] == "file":
-                source = remote_ops.read_doc(workspace, name, MAX_DOC_BYTES)
-            else:
-                source = ""
-            documents.append((path, merge_document(existing, header, source).encode(), mode))
+        # Install locally even when SSH is unavailable.
+        skill_error = None
+        try:
+            sync_remote_skill(mirror)
+        except (OSError, ValueError) as error:
+            skill_error = str(error)
+        before = _local_docs(mirror)
+
+    # SSH may be slow. Do not block cache operations while reading both files.
+    sources = remote_ops.documents(workspace, DOC_NAMES, MAX_DOC_BYTES)
+    header = managed_block(workspace)
+    documents = [(mirror / name, merge_document(text, header, sources[name]).encode(), mode)
+                 for name, (text, mode) in before.items()]
+    with binding.directory_lock(control):
+        if before != _local_docs(mirror):
+            raise ValueError("镜像说明在刷新期间已修改，已保留本地内容，请重新刷新")
         legacy_tree = control / "remote-tree.txt"
         if legacy_tree.exists() and not legacy_tree.is_symlink() and legacy_tree.is_file():
             legacy_tree.unlink()
         for path, data, mode in documents:
-            mirror_fs.write_local(mirror, path, data, mode=mode)
-    return {"mirrorPath": str(mirror), "documents": list(DOC_NAMES)}
+            if mode is not None and data == before[path.name][0].encode():
+                continue
+            mirror_fs.write_local(mirror, path, data, mode=mode if mode is not None else 0o644)
+    result = {"mirrorPath": str(mirror), "documents": list(DOC_NAMES)}
+    if skill_error:
+        result["docsError"] = skill_error
+    return result

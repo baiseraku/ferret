@@ -78,10 +78,10 @@ def session_message(mirror, info):
     return (
         f"[Ferret Remote] 当前目录是远端镜像（目标 {info['probeHost']}:{info['remotePath']}，"
         f"权限 {info['sandbox']}）。请使用 ferret-remote MCP 的 remote_* 工具操作远端"
-        f"（workspace=\"{mirror}\"），远端命令请使用 remote_exec；本地缓存文件仅允许存放于 "
-        f"{mirror / 'cache'}。回复中引用或展示远端文档、图片或 PDF 时，先用 remote_cache_pull 拉到 "
-        f"{mirror / 'cache'}（返回 localPaths 映射），或使用 remote_write / remote_edit "
-        "返回的 localPath，再做可点击链接或内嵌图片。"
+        f"（workspace=\"{mirror}\"），仅 full-access 可用 remote_exec 执行命令或终止后台任务；"
+        "在该模式下需要下载外部文件、数据或依赖时，直接在服务器上下载（通过 remote_exec / remote_job），不要先本地下载再上传；"
+        f"本地缓存文件仅允许存放于 "
+        f"{mirror / 'cache'}。普通回复用远端相对路径，提及文件无需下载。需要预览时按已启用的 ferret-preview 技能操作。"
         f"本机终端命令不拦截，但禁止直接向镜像根目录（{mirror / 'cache'} 以外）写入本地文件。"
     )
 

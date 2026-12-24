@@ -11,6 +11,7 @@ final class PreviewPanelController: NSWindowController, NSWindowDelegate {
     var annotationEdit: PreviewAnnotationEdit?
     var reviewedAnnotation: PreviewAnnotationExport?
     var selectionRefreshPending = false
+    var gestureMonitor: Any?
 
     var sessions: [PreviewSession] { store.sessions }
     var selectedSessionId: String? { store.selectedSessionId }
@@ -52,8 +53,20 @@ final class PreviewPanelController: NSWindowController, NSWindowDelegate {
         content.onRemoveSession = { [weak self] in self?.removeSession($0) }
         bindAnnotationControls()
         panel.onKey = { [weak self] in self?.handleKey($0) ?? false }
+        panel.allowsBackgroundDrag = { [weak self] point in
+            guard let self else { return false }
+            return self.annotationEdit == nil && self.content.allowsWindowBackgroundDrag(at: point)
+        }
+        panel.canRestoreBackgroundDrag = { [weak self] in self?.annotationEdit == nil }
+        panel.onMagnifyGesture = { [weak self] event in
+            let amount: CGFloat = event.type == .magnify ? event.magnification : 0
+            return self?.handleMagnifyGesture(type: event.type, magnification: amount,
+                                              atWindowPoint: event.locationInWindow) ?? false
+        }
         displaySelection()
     }
+
+    deinit { stopGestureMonitor() }
 
     required init?(coder: NSCoder) { fatalError() }
 
@@ -152,6 +165,7 @@ final class PreviewPanelController: NSWindowController, NSWindowDelegate {
             // 同时因 .nonactivatingPanel 不会激活应用或抢走终端输入焦点。
             window.orderFrontRegardless()
         }
+        startGestureMonitor()
     }
 
     private func constrainFrame(_ window: NSWindow) {
@@ -173,6 +187,7 @@ final class PreviewPanelController: NSWindowController, NSWindowDelegate {
     }
 
     func closePanel(clear: Bool, sessionId: String? = nil, allSessions: Bool = true) {
+        stopGestureMonitor()
         window?.orderOut(nil)
         guard clear else { return }
         if allSessions || sessionId == nil {
@@ -314,6 +329,7 @@ final class PreviewPanelController: NSWindowController, NSWindowDelegate {
         else { return false }
         switch key {
         case "e": beginAnnotation()
+        case "i": content.toggleCaptionVisibility()
         case "c":
             guard let export = reviewedAnnotation else { return false }
             annotationSidebarAction(.copyImage, export: export)
@@ -334,6 +350,10 @@ final class PreviewPanelController: NSWindowController, NSWindowDelegate {
 
 private final class PreviewPanel: NSPanel {
     var onKey: ((NSEvent) -> Bool)?
+    var allowsBackgroundDrag: ((NSPoint) -> Bool)?
+    var canRestoreBackgroundDrag: (() -> Bool)?
+    var onMagnifyGesture: ((NSEvent) -> Bool)?
+    private var suppressedBackgroundDrag = false
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -346,6 +366,24 @@ private final class PreviewPanel: NSPanel {
            ([53, 116, 121].contains(event.keyCode)
             || event.modifierFlags.contains(.command) && [36, 76].contains(event.keyCode)),
            onKey?(event) == true { return }
+        if (event.type == .magnify || event.type == .smartMagnify),
+           onMagnifyGesture?(event) == true { return }
+        if event.type == .leftMouseDown {
+            let allowed = allowsBackgroundDrag?(event.locationInWindow) ?? true
+            if allowed {
+                if suppressedBackgroundDrag {
+                    suppressedBackgroundDrag = false
+                    isMovableByWindowBackground = canRestoreBackgroundDrag?() ?? true
+                }
+            } else if isMovableByWindowBackground {
+                suppressedBackgroundDrag = true
+                isMovableByWindowBackground = false
+            }
+        }
         super.sendEvent(event)
+        if event.type == .leftMouseUp, suppressedBackgroundDrag {
+            suppressedBackgroundDrag = false
+            isMovableByWindowBackground = canRestoreBackgroundDrag?() ?? true
+        }
     }
 }

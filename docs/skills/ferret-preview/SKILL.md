@@ -7,6 +7,14 @@ description: 在 CLI/TUI 对话中生成、分析或提及图片、PDF、HTML/SV
 
 当运行在无法直接显示图片或 PDF 的 CLI/TUI 环境中，且当前会话已提供 `ferret-preview` MCP 工具（`preview_show`、`preview_list`、`preview_close`）时，按需自动把关键可视化产出推送到 Ferret 悬浮预览面板，让用户在终端内继续对话的同时直观查看文件。
 
+## 远端文件的本地缓存
+
+仅在启用文件预览且确实需要展示或交付文件时拉取。普通回复、代码修改说明和文件清单直接写远端相对路径。
+
+- 打开预览面板时，直接向 `preview_show` 传远端相对路径，由它拉取到镜像的 `cache/`，不要再调用一次 `remote_cache_pull`。
+- 回复中需要可点击的文档、PDF、代码、表格链接或内嵌图片时，先复用本次 `preview_show` 返回的 `localPaths` 或 `remote_write`、`remote_edit` 返回的最新 `localPath`。没有有效副本时，用 `remote_cache_pull(workspace=镜像绝对路径, paths=[远端相对路径])` 仅拉取要展示的文件。
+- 使用返回的 `localPaths` 映射中的本机绝对路径生成链接 `[名称](<localPath>)` 或图片 `![说明](<localPath>)`。发生冲突或未返回路径时，说明原因并保留本地修改，不强制覆盖，不把远端路径做成链接。
+
 ## 何时调用
 
 **应该主动调用 `preview_show`：**
@@ -54,8 +62,8 @@ description: 在 CLI/TUI 对话中生成、分析或提及图片、PDF、HTML/SV
   - 镜像缓存文件：传镜像 `cache/` 下的绝对路径，`"auto"` 会自动识别并保留远端刷新能力。
   - 远端文件：当前目录位于 Ferret 镜像内时直接传远端相对路径（`"auto"` 自动走缓存拉取）；若当前目录不在镜像内，显式传 `workspace`（镜像绝对路径或 workspace ID）并设 `source: "remote"`。
   - **远端文件被重新生成或覆盖时**：务必传 `"refresh": true`，强制拉取最新副本而不是复用旧缓存。
-- **`title` 与 `caption`**：
-  - 给每个文件写一句简短、信息密度高的 `caption`，说明为什么展示它或本轮改了什么，方便用户在预览窗底部一眼看懂。
+- **`title` 与 `caption`（图注）**：
+  - 给每个文件写清晰、信息密度高的 `caption`（图注），解释图表含义、关键数据结论或本轮改动重点。预览窗会在页面底部以可随时隐藏的液态玻璃悬浮图注展示（`⌘I` 切换显隐，长图注自动可滚动）。
 - **`page`（仅 PDF）**：
   - 讨论 PDF 指定页时务必传 1-based `page`（如 `3`），预览窗会自动跳到该页。
 - **`mode`**：

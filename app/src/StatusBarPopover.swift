@@ -4,6 +4,15 @@ final class StatusBarPopover: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
     private let content: QuotaPopoverViewController
     private let quota: QuotaClient
+    func bindCodex(_ coordinator: CodexSwitchCoordinator, open: @escaping (Bool) -> Void) {
+        let strip = CodexQuickSwitchStrip(coordinator: coordinator, open: open)
+        content.switchStrip = strip
+        coordinator.onStatusChange = { [weak self, weak strip] in
+            strip?.reload()
+            self?.content.refreshSize()
+        }
+    }
+
     var onOpenRefresh: (() -> Void)?
     var onManualRefresh: (() -> Void)?
     var onShowWindow: (() -> Void)?
@@ -63,19 +72,19 @@ final class StatusBarPopover: NSObject, NSPopoverDelegate {
         quota.loadCache()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         content.scrollToTop()
-        content.isVisible = true
+        content.setPanelVisible(true)
         content.startCountdown()
         onOpenRefresh?()
     }
 
     func close() {
-        content.isVisible = false
+        content.setPanelVisible(false)
         if popover.isShown { popover.performClose(nil) }
         content.stopCountdown()
     }
 
     func popoverDidClose(_ notification: Notification) {
-        content.isVisible = false
+        content.setPanelVisible(false)
         content.stopCountdown()
     }
 }

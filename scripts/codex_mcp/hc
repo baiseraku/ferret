@@ -1,0 +1,18 @@
+#!/bin/sh
+# Preserve the vendor CLI for every call, including when Ferret is absent.
+native="$HOME/.local/share/herdr-core/current/Contents/MacOS/herdr-core"
+capture=/Applications/Ferret.app/Contents/Resources/codex_mcp/hc_delivery.py
+case "${1-}:${2-}" in
+    send:*|--json:send) ;;
+    *) exec -a hc "$native" "$@" ;;
+esac
+if [ -z "${HC_TERMINAL_ID-}" ] || [ ! -r "$capture" ] || [ "${FERRET_HC_LOG-}" = 0 ]; then
+    exec -a hc "$native" "$@"
+fi
+(exec -a hc "$native" "$@")
+result=$?
+if [ "$result" = 0 ]; then
+    # The native call already completed. Never retry it on logging errors.
+    /usr/bin/python3 -I -B "$capture" "$@" </dev/null >/dev/null 2>&1
+fi
+exit "$result"

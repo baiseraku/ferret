@@ -86,13 +86,22 @@ final class UnifiedQuotaCardView: GlassPlate {
         if !loading, !components.contains(where: { $0.hasQuota(payload) }) {
             addText(configuration?.emptyMessage ?? "暂无额度数据")
         }
-        addFooter(card, now: now)
+        if let card, card.status == .fresh, card.fromCache == false, card.sampleStyle != .previous,
+           statusLabel.stringValue == "可用", let time = QuotaFormatting.timeText(card.sampledAt, now: now) {
+            statusLabel.stringValue = "可用 · " + time
+            statusLabel.toolTip = QuotaFormatting.sampleText(card, now: now)
+        } else {
+            addFooter(card, now: now)
+        }
     }
 
     var displayedStatusText: String { statusLabel.stringValue }
     var displayedStatusToolTip: String? { statusLabel.toolTip }
 
-    func addBody(_ view: NSView, width: Bool = true) {
+    func addBody(_ view: NSView, width: Bool = true, spacingBefore: CGFloat? = nil) {
+        if let spacingBefore, let previous = bodyStack.arrangedSubviews.last {
+            bodyStack.setCustomSpacing(spacingBefore, after: previous)
+        }
         view.translatesAutoresizingMaskIntoConstraints = false
         bodyStack.addArrangedSubview(view)
         if width { view.widthAnchor.constraint(equalTo: bodyStack.widthAnchor).isActive = true }

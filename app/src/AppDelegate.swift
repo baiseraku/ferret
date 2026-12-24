@@ -1,7 +1,7 @@
 import Cocoa
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+    let window = FerretWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
     var config: AppConfig
@@ -44,7 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var workspaceAgentStatus: AgentStatusReply?
     var workspaceAgentError: String?
     var workspaceAgentLoading = false
-    var agentManagementController: AgentManagementController?
+    weak var helperPage: HelperDashboard?
+    weak var helperButton: TintButton?
+    var cleanupTimer: Timer?
+    var maintainingHerdr = false
+    weak var workspacePage: NSView?
+    weak var mcpSettings: AgentManagementView?
+    weak var settingsButton: NSButton?
     let annotationStore = PreviewAnnotationStore()
     lazy var previewPanel: PreviewPanelController = {
         let panel = PreviewPanelController(annotationStore: annotationStore)
@@ -53,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         return panel
     }()
+    lazy var management = ManagementBridge(app: self)
     lazy var previewIPC = PreviewIPCServer { [weak self] request in
         self?.previewPanel.receive(request) ?? PreviewReply.failure("UNAVAILABLE", "预览面板不可用。").encoded
     }
@@ -62,6 +69,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var serverForm: ServerFormController?
     var statusBar: StatusBarController?
     let quotaClient = QuotaClient()
+    var quotaRefreshTimer: Timer?
+    private var quotaReader: Process?
+    private var quotaBridge: Process?
+
+    private func launchQuotaService(_ name: String, arguments: [String] = []) -> Process? {
+        guard let script = Bundle.main.resourceURL?.appendingPathComponent("quota/\(name).py") else {
+            return nil
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-I", "-B", script.path] + arguments
+        process.standardInput = Pipe()
+        do {
+            try process.run()
+            return process
+        } catch {
+            NSLog("Ferret quota %@: %@", name, error.localizedDescription)
+            return nil
+        }
+    }
+
+    func syncQuotaBridge() {
+        (quotaBridge?.standardInput as? Pipe)?.fileHandleForWriting.closeFile()
+        quotaBridge = nil
+        if loadConfigResult().config.collaborationMode == "t3code" {
+            quotaBridge = launchQuotaService("t3_bridge")
+        }
+    }
+
+    let codexSwitchClient = CodexSwitchClient()
+    lazy var codexMonitor = CodexQuotaMonitor(client: codexSwitchClient)
+    lazy var codexCoordinator = CodexSwitchCoordinator(client: codexSwitchClient)
+    lazy var codexAlertPanel: CodexAlertPanel = {
+        let panel = CodexAlertPanel(coordinator: codexCoordinator)
+        panel.onDismiss = { [weak self] alerts in
+            self?.codexMonitor.ledger.dismiss(alerts)
+        }
+        return panel
+    }()
     var presentingWindow = false
     var hideDockWhenWindowHidden: Bool {
         get { UserDefaults.standard.bool(forKey: "hideDockWhenWindowHidden") }
@@ -93,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: break
         }
+        scheduleHelperCleanup()
         buildMenu()
         buildUI()
         window.delegate = self
@@ -106,6 +153,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.fitOnScreen() }
         buildStatusBar()
+        wireCodexSwitch()
+        startQuotaRefresh()
+        quotaReader = launchQuotaService("reader", arguments: ["--serve"])
+        syncQuotaBridge()
+        do { try management.listener.start() }
+        catch { NSLog("Ferret management socket: %@", error.localizedDescription) }
         do { try previewIPC.start() }
         catch { NSLog("Ferret preview socket: %@", error.localizedDescription) }
         reloadServerUI()

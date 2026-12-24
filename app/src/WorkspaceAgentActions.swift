@@ -3,17 +3,37 @@ import Cocoa
 extension AppDelegate {
     @objc func onOpenAgentManagement() {
         guard !workspaceBusy, window.attachedSheet == nil else { return }
-        let controller = AgentManagementController()
-        guard let sheet = controller.window else { return }
-        controller.content.onApply = { [weak self] id, feature, enabled, scope in
+        guard let settings = mcpSettings else { return }
+        if !settings.isHidden { return showWorkspacePage() }
+        showWorkspacePage()
+        workspacePage?.isHidden = true
+        settings.isHidden = false
+        (settingsButton as? TintButton)?.fill = Theme.accentSoft
+        settings.onClose = { [weak self] in self?.showWorkspacePage() }
+        settings.onApply = { [weak self] id, feature, enabled, scope in
             self?.applyWorkspaceAgent(id: id, feature: feature, enabled: enabled, scope: scope)
         }
-        controller.content.onRefresh = { [weak self] in self?.refreshWorkspaceAgentStatus() }
-        controller.content.onSync = { [weak self] in self?.syncWorkspaceAgents() }
-        controller.content.onLegacyCleanup = { [weak self] in self?.confirmLegacyAgentCleanup() }
-        agentManagementController = controller
-        window.beginSheet(sheet) { [weak self] _ in self?.agentManagementController = nil }
+        settings.onPreview = { [weak self] enabled in
+            guard let self, self.beginAgentOperation("正在配置文件预览…") else { return }
+            let args = ["agent-apply", enabled ? "--enable" : "--disable",
+                        "--feature", "preview", "--config", CONFIG_FILE]
+            self.workspaceClient.request(AgentStatusReply.self, args) { [weak self] result in
+                self?.finishAgentOperation(result, success: enabled ? "已开启文件预览，重开会话生效" : "已关闭文件预览，重开会话生效",
+                                           failure: "文件预览设置失败")
+            }
+        }
+        settings.onRefresh = { [weak self] in self?.refreshWorkspaceAgentStatus() }
+        settings.onSync = { [weak self] in self?.syncWorkspaceAgents() }
+        settings.onLegacyCleanup = { [weak self] in self?.confirmLegacyAgentCleanup() }
         refreshWorkspaceAgentStatus()
+    }
+
+    func showWorkspacePage() {
+        helperPage?.hide()
+        helperButton?.fill = Theme.hover
+        mcpSettings?.isHidden = true
+        workspacePage?.isHidden = false
+        (settingsButton as? TintButton)?.fill = Theme.hover
     }
 
     func refreshWorkspaceAgentStatus() {
@@ -39,8 +59,7 @@ extension AppDelegate {
     }
 
     private func updateAgentManagement(message: String? = nil) {
-        workspaceView?.showAgents(workspaceAgentStatus, error: workspaceAgentError)
-        agentManagementController?.content.render(
+        mcpSettings?.render(
             status: workspaceAgentStatus,
             integrations: config.agentIntegrations,
             features: config.agentFeatures,
@@ -64,7 +83,7 @@ extension AppDelegate {
         if enabled, let scope { arguments += ["--scope", scope.rawValue] }
         workspaceClient.request(AgentStatusReply.self, arguments, timeout: 150) { [weak self] result in
             guard let self else { return }
-            self.agentManagementController?.content.clearScopeSelection(for: id, feature: feature)
+            self.mcpSettings?.clearScopeSelection(for: id, feature: feature)
             let message = enabled ? "已更新 \(agent.name) 集成" : "已关闭 \(agent.name) 集成"
             self.finishAgentOperation(result, success: message, failure: "更新 \(agent.name) 集成失败")
         }
@@ -72,7 +91,7 @@ extension AppDelegate {
 
     private func confirmLegacyAgentCleanup() {
         guard workspaceAgentStatus?.legacyMagpieDetected == true, !workspaceBusy, !workspaceAgentLoading,
-              configLoadError == nil, let sheet = agentManagementController?.window, sheet.attachedSheet == nil
+              configLoadError == nil, let sheet = mcpSettings?.window, sheet.attachedSheet == nil
         else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning

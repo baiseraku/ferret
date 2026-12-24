@@ -8,6 +8,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let dockOption = NSMenuItem(title: "随窗口隐藏 Dock 图标", action: #selector(toggleDock), keyEquivalent: "")
     var onShowWindow: (() -> Void)?
     var onShowPreview: (() -> Void)?
+    private let coordinator: CodexSwitchCoordinator?
+    let switchMenu = NSMenu()
+    var onOpenCodexSwitch: ((Bool) -> Void)?
+    var onWillOpenPopover: (() -> Void)?
     var onToggleDock: (() -> Void)?
     var onRefreshProxy: (() -> Void)?
     var onOpenRefresh: (() -> Void)?
@@ -26,12 +30,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var sleeping = false
     private var connectionToolTip = ""
     var statusButton: NSStatusBarButton? { item.button }
+    var isMenuOpen: Bool { menuOpen }
+    var isPopoverShown: Bool { popover.isShown }
     var isPreviewAnimating: Bool { previewTimer?.isValid == true }
     var isOneShotAnimating: Bool { oneShotAnimating && isPreviewAnimating }
 
-    init(quotaClient: QuotaClient,
+    init(quotaClient: QuotaClient, coordinator: CodexSwitchCoordinator? = nil,
          frameInterval: TimeInterval = 0.16,
          reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
+        self.coordinator = coordinator
         self.frameInterval = frameInterval
         self.reduceMotion = reduceMotion
         popover = StatusBarPopover(quota: quotaClient)
@@ -54,6 +61,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let openPreview = NSMenuItem(title: "打开文件预览", action: #selector(showPreview), keyEquivalent: "")
         openPreview.target = self
         menu.addItem(openPreview)
+        let codexSwitch = NSMenuItem(title: "Codex 账号切换", action: nil, keyEquivalent: "")
+        switchMenu.autoenablesItems = false
+        codexSwitch.submenu = switchMenu
+        if let coordinator {
+            popover.bindCodex(coordinator) { [weak self] refresh in self?.onOpenCodexSwitch?(refresh) }
+        }
+        menu.addItem(codexSwitch)
         dockOption.target = self
         dockOption.state = .on
         menu.addItem(dockOption)
@@ -62,8 +76,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         quit.target = NSApp
         menu.addItem(quit)
 
-        popover.onOpenRefresh = { [weak self] in self?.onOpenRefresh?() }
-        popover.onManualRefresh = { [weak self] in self?.onRefreshAll?() }
+        popover.onOpenRefresh = { [weak self] in
+            self?.onOpenRefresh?()
+            guard let coordinator = self?.coordinator, !coordinator.busy else { return }
+            DispatchQueue.main.async { coordinator.refreshState() }
+        }
+        popover.onManualRefresh = { [weak self] in
+            self?.coordinator?.refreshState()
+            self?.onRefreshAll?()
+        }
         popover.onShowWindow = { [weak self] in self?.onShowWindow?() }
         popover.onQuit = { NSApp.terminate(nil) }
         update(serverName: nil, sshText: "未配置服务器", sshOK: nil, proxy: nil)
@@ -169,17 +190,36 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let right = event?.type == .rightMouseUp || (event?.modifierFlags.contains(.control) ?? false)
         if right {
             popover.close()
+            onWillOpenPopover?()
             // 挂到 item.menu 再触发点击，让系统按菜单栏原生锚点定位与屏幕边界约束弹出，
             // 避免 menu.popUp(at:in:) 在不同坐标系或屏边偏移；关闭后立即清空，恢复左键弹窗。
             item.menu = menu
             button.performClick(nil)
             if !menuOpen { item.menu = nil }
         } else {
+            onWillOpenPopover?()
             popover.toggle(relativeTo: button)
         }
     }
 
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) {
+        menuOpen = true
+        switchMenu.removeAllItems()
+        switchMenu.addItem(withTitle: "账号与重启…", action: #selector(openCodexSwitch),
+                           keyEquivalent: "").target = self
+        if let notifier = coordinator?.parentNotifier {
+            let toggle = switchMenu.addItem(withTitle: "低额通知主 Agent 暂停 Helper",
+                                            action: #selector(toggleParentAlerts(_:)), keyEquivalent: "")
+            toggle.target = self
+            toggle.state = notifier.isEnabled ? .on : .off
+        }
+    }
+
+    @objc private func toggleParentAlerts(_ sender: NSMenuItem) {
+        guard let notifier = coordinator?.parentNotifier else { return }
+        notifier.isEnabled.toggle()
+        sender.state = notifier.isEnabled ? .on : .off
+    }
 
     func menuDidClose(_ menu: NSMenu) {
         menuOpen = false
@@ -196,6 +236,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func showPreview() {
         DispatchQueue.main.async { [weak self] in self?.onShowPreview?() }
+    }
+
+    @objc private func openCodexSwitch() {
+        DispatchQueue.main.async { [weak self] in self?.onOpenCodexSwitch?(true) }
     }
 
     @objc private func toggleDock() {

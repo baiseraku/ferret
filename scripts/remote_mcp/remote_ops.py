@@ -80,12 +80,23 @@ def remote_stat(workspace, path):
 
 
 def remote_read(workspace, path, offset=0, limit=None, max_bytes=120000):
-    number(offset, "offset", 0)
+    number(offset, "offset", 0, 1_000_000)
     if limit is not None:
-        number(limit, "limit", 0)
-    number(max_bytes, "max_bytes", 1)
+        number(limit, "limit", 0, 100_000)
+    number(max_bytes, "max_bytes", 1, 2_097_152)
     return _file_tool(workspace, "remote_read", "read_file", path,
                       offset=offset, limit=limit, max_bytes=max_bytes)
+
+
+def _preview_enabled():
+    # Long-lived MCP sessions must see toggle changes without restarting.
+    path = Path.home() / "Library/Application Support/Ferret/config.json"
+    try:
+        preview = json.loads(path.read_bytes())["agentFeatures"]["preview"]
+        return any(isinstance(row, dict) and row.get("enabled") is True
+                   for row in preview.values())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
 
 
 def _auto_mirror(workspace, target, info, data=None):
@@ -105,7 +116,8 @@ def _write_result(workspace, target, info, data=None):
     # Never cache when a symlink resolved outside the workspace or a concurrent
     # writer changed the file after our atomic replace.
     eligible = (info.get("resolvedInsideWorkspace") is True
-                and info.get("cacheConsistent") is not False)
+                and info.get("cacheConsistent") is not False
+                and _preview_enabled())
     local_path = _auto_mirror(workspace, target, info, data) if eligible else None
     result = {key: value for key, value in info.items() if key not in INTERNAL_FIELDS}
     if local_path is not None:
@@ -132,8 +144,8 @@ def remote_edit(workspace, path, old_string, new_string, replace_all=False):
 
 
 def remote_search(workspace, pattern, path=".", literal=False, max_matches=100, timeout=10):
-    number(max_matches, "max_matches", 1)
-    number(timeout, "timeout", 1)
+    number(max_matches, "max_matches", 1, 1000)
+    number(timeout, "timeout", 1, 60)
     return _file_tool(workspace, "remote_search", "search", path, ssh_timeout=timeout + 12,
                       pattern=pattern, literal=literal, max_matches=max_matches, timeout=timeout)
 
@@ -156,9 +168,11 @@ def remote_fs_op(workspace, operation, path, destination=None, recursive=False):
         return _request(workspace.probe_host, _HELPER, "fs_op", args, retryable=False)
 
 
-def number(value, name, minimum):
+def number(value, name, minimum, maximum=None):
     if type(value) is not int or value < minimum:
         raise ValueError(f"{name} must be an integer >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be <= {maximum}")
 
 
 def remote_exec(workspace, command, subdir="", timeout=30, max_output=120000, background=False):
@@ -188,8 +202,11 @@ def remote_job(workspace, action, job_id, tail_lines=100):
                     retryable=action == "status")
 
 
-def doc_stat(workspace, path):
-    return _file_tool(workspace, "refresh-docs", "stat", path)
+def documents(workspace, names, max_bytes):
+    binding.check_sandbox(workspace.sandbox, "read", ".", workspace.remote_path)
+    binding.append_audit(workspace.mirror_dir, "refresh-docs", {"paths": names})
+    return _request(workspace.probe_host, _HELPER, "documents",
+                    dict(base=workspace.remote_path, names=names, max_bytes=max_bytes))
 
 
 def stat_many(workspace, paths, *, expand=False, regular_only=False):
@@ -219,8 +236,3 @@ def push_blob(workspace, path, data, expected, *, force=False):
     # so cache_push can refuse to record a baseline the remote no longer matches.
     info.pop("resolvedInsideWorkspace", None)
     return info
-
-
-def read_doc(workspace, path, max_bytes):
-    return _file_tool(workspace, "refresh-docs", "read_file", path,
-                      root=workspace.remote_path, max_bytes=max_bytes)["text"]

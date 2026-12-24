@@ -1,0 +1,127 @@
+"""Switch the dashboard and native helper integrations as one file transaction."""
+import hashlib
+
+from . import features, t3code
+from .base import REPO_SCRIPTS
+from .config_io import AgentError, Transaction, json_bytes, json_object, lock
+from .preview_component import PreviewComponent
+
+
+class DesktopHelpers(PreviewComponent):
+    feature = "codexAgent"
+    name = "ferret-helpers"
+    title = "桌面协作"
+    relative_script = "codex_mcp/server.py"
+
+
+def skill_root():
+    bundled = REPO_SCRIPTS / "skills"
+    return bundled if bundled.is_dir() else REPO_SCRIPTS.parent / "docs/skills"
+
+
+def skill_file(tx, path, source, enabled, *, preserve_custom=False):
+    content = source.read_bytes()
+    current = tx.read(path)
+    known = {
+        "ferret-preview/SKILL.md": {"6d91c9b9968527756e3e8d4b07d74875d7fec167f0177554aef8074380f82959"},
+        "ferret-helpers/SKILL.md": {
+            "845c50152a7ad9b0f5d649795967fcefe6eb3becb34481f39eedbfcbdadab80e",
+            "e66738b2e8422527d711641dcec28093616357df0bfc1ca2df9f52208b33c5a0",
+        },
+        "ferret-codex/SKILL.md": {"b98530e8a79b15e5e22b9ca1bae1c11ebf66ced525e7a65cc5c8f23a98d0ce6a"},
+        "herdr-helper/SKILL.md": {"04e90c72b26b39a4fda227f78159bf5de4079e8180b5b765fe7e3c014e155ad7"},
+        "scripts/launch.py": {
+            "ba09f1cdf684ececc4aeb55976b8b32160d0d78bc89aebbfc82fc0f3f6d3e37f",
+            "2944b19d7c204a66ce7cb498e5541b1940f50e893a5e36bdcc19d1c28d631566",
+        },
+    }
+    if current not in (None, content) and hashlib.sha256(current).hexdigest() not in known.get(
+            f"{path.parent.name}/{path.name}", ()):
+        if preserve_custom:
+            return
+        raise AgentError("CONFLICT", f"{path.parent.name}/{path.name} 有本地修改，请先备份并核对。")
+    tx.write(path, content if enabled else None)
+
+
+def remove_old_helpers(tx, home, component):
+    # Remove only known Ferret entries, preserving unrelated and customized registrations.
+    from .formats.json_config import JsonEntry
+
+    folder = home / ".gemini/config"
+    path = folder / "mcp_config.json"
+    servers = json_object(tx.read(path)).get("mcpServers", {})
+    for name in ("ferret-helpers", "ferret-codex"):
+        if isinstance(servers, dict) and component.owns(servers.get(name)):
+            JsonEntry(path, ("mcpServers",), name, component.value(), component.owns).revise(tx, False)
+        old = folder / "skills" / name / "SKILL.md"
+        if tx.read(old) is not None:
+            skill_file(tx, old, skill_root() / "ferret-helpers/SKILL.md", False, preserve_custom=True)
+
+
+def skills(tx, home, mode, agy, codex_home):
+    shared = home / ".agents/skills"
+    root = skill_root()
+    helper = "ferret-helpers/SKILL.md"
+    skill_file(tx, shared / helper, root / helper, False)
+    skill_file(tx, codex_home / "skills" / helper, root / helper, mode == "desktop")
+    targets = [shared / "herdr-helper"]
+    local = home / ".gemini/config/skills/herdr-helper"
+    if agy and not (local.is_symlink() and local.resolve() == targets[0].resolve()):
+        targets.append(local)
+    source = root / "herdr-helper"
+    # Keep scripts at their stable paths for sessions already in progress.
+    if mode == "herdr":
+        for relative in ("scripts/install.py", "scripts/launch.py", "templates/codex.md",
+                         "templates/agy.md", "templates/mcode.md"):
+            file = source / relative
+            for target in targets:
+                skill_file(tx, target / relative, file, True)
+            if file.suffix == ".md":
+                template = home / ".config/herdr-core/templates" / file.name
+                if tx.read(template) is None:
+                    tx.write(template, file.read_bytes())
+    for target in targets:
+        skill_file(tx, target / "SKILL.md", source / "SKILL.md", mode == "herdr")
+
+
+def switch(mode, manager=None, *, stop_core=None):
+    from .manager import Manager
+
+    if mode not in ("native", "desktop", "herdr", "t3code"):
+        raise ValueError("未知协作模式")
+    manager = manager or Manager()
+    desktop = mode == "desktop"
+    home = manager.context.home
+    codex = manager.adapters["codex"]
+    agy = manager.adapters["antigravity"]
+    with lock(manager.lock_path):
+        tx = Transaction()
+        previous = tx.read(manager.config_path)
+        cfg = json_object(previous)
+        if not {"sshHost", "desktopHost"}.intersection(cfg):
+            cfg.setdefault("servers", [])
+        installed = agy.detect()
+        if desktop:
+            from codex_mcp.client import executable
+            executable()
+        component = DesktopHelpers(codex, codex._mcp_target)
+        component.revise(tx, "global", home, desktop)
+        remove_old_helpers(tx, home, component)
+        if mode == "t3code" or cfg.get("collaborationMode") == "t3code":
+            t3code.revise(tx, home, mode == "t3code")
+        cfg["collaborationMode"] = mode
+        skills(tx, home, mode, installed, manager.context.user_dir(".codex", "CODEX_HOME"))
+        pref = features.preference(cfg, codex.id, component.feature, "global")
+        features.update(cfg, component.feature, codex.id, dict(pref, enabled=desktop, scope="global"))
+        features.records(cfg, component.feature).pop(agy.id, None)
+        backup = manager.config_path.with_name("config.json.bak")
+        if previous is not None and tx.read(backup) is None:
+            tx.write(backup, previous)
+        if cfg != json_object(previous):
+            tx.write(manager.config_path, json_bytes(cfg))
+        tx.commit()
+        # Never interrupt terminals if config validation or commit failed.
+        result = dict(mode=mode)
+        if mode != "herdr" and stop_core is not None:
+            result["coreStop"] = stop_core()
+        return result

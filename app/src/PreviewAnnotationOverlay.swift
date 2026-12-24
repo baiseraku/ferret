@@ -28,12 +28,14 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
     var clipForPage: ((Int) -> CGRect)?
     var onScroll: ((NSEvent) -> Void)?
     var onMagnify: ((NSEvent) -> Void)?
+    var onSmartMagnify: ((NSEvent) -> Void)?
     private var gesture: Gesture?
     private var textInput: TextInput?
     private var selectedNumber: UUID?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
     var isEditingText: Bool { textInput != nil }
     var hasPendingText: Bool { !inputValue.isEmpty }
 
@@ -211,6 +213,7 @@ final class PreviewAnnotationOverlay: NSView, NSTextFieldDelegate {
 
     override func scrollWheel(with event: NSEvent) { onScroll?(event); geometryChanged() }
     override func magnify(with event: NSEvent) { onMagnify?(event); geometryChanged() }
+    override func smartMagnify(with event: NSEvent) { onSmartMagnify?(event); geometryChanged() }
 
     private func beginText(on page: Int, at origin: CGPoint) {
         let field = NSTextField(string: "")

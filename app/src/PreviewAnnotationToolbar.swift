@@ -63,7 +63,7 @@ final class PreviewAnnotationToolbar: NSView {
         return glassControl(button)
     }
 
-    func render(_ draft: PreviewAnnotationDraft, pendingText: Bool) {
+    func render(_ draft: PreviewAnnotationDraft, pendingText: Bool, ready: Bool = true, isPDF: Bool = false) {
         for (tool, button) in tools {
             let selected = tool == draft.tool
             button.labelColor = selected ? Theme.accent : .labelColor
@@ -74,7 +74,13 @@ final class PreviewAnnotationToolbar: NSView {
         actions[.undo]?.isEnabled = draft.canUndo
         actions[.redo]?.isEnabled = draft.canRedo
         actions[.clear]?.isEnabled = !draft.pages.isEmpty || pendingText
-        actions[.done]?.isEnabled = !draft.pages.isEmpty || pendingText
+        actions[.done]?.isEnabled = ready && (!draft.pages.isEmpty || pendingText)
+        if isPDF, !draft.annotatedPages.isEmpty {
+            let detail = draft.annotatedPages.map { String($0 + 1) }.joined(separator: "、")
+            actions[.done]?.toolTip = "完成并导出已标注的 \(draft.annotatedPages.count) 页（第 \(detail) 页） ⌘↩"
+        } else {
+            actions[.done]?.toolTip = ready ? "完成 ⌘↩" : "正在准备标注底图…"
+        }
     }
 
     @objc private func toolClicked(_ sender: NSButton) { onTool?(PreviewAnnotationTool.allCases[sender.tag]) }

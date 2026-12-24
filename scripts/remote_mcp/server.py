@@ -54,7 +54,7 @@ TOOLS = {schema["name"]: (schema, handler) for schema, handler in [
     _tool(remote_ops.remote_stat, "Read a remote path's type, size, mtime and mode.",
           read_only=True, destructive=False, idempotent=True,
           required=("path",), strings=("path",)),
-    _tool(remote_ops.remote_read, "Read UTF-8 text with a zero-based line offset and optional line and byte limits.",
+    _tool(remote_ops.remote_read, "Read UTF-8 text with a zero-based line offset (up to 1,000,000), up to 100,000 lines and 2 MiB.",
           read_only=True, destructive=False, idempotent=True,
           required=("path",), strings=("path",), integers=("offset", "limit", "max_bytes")),
     _tool(remote_ops.remote_write, "Atomically write UTF-8 content, creating parent directories if needed. "
@@ -66,11 +66,11 @@ TOOLS = {schema["name"]: (schema, handler) for schema, handler in [
           read_only=False, destructive=True, idempotent=False,
           required=("path", "old_string", "new_string"), strings=("path", "old_string", "new_string"),
           booleans=("replace_all",)),
-    _tool(remote_ops.remote_search, "Search for a regex or literal text on the remote host.",
+    _tool(remote_ops.remote_search, "Search for a regex or literal text on the remote host (max 1,000 results and 60 seconds).",
           read_only=True, destructive=False, idempotent=True,
           required=("pattern",), strings=("pattern", "path"), integers=("max_matches", "timeout"),
           booleans=("literal",)),
-    _tool(remote_ops.remote_exec, "Run a shell command on the remote host in a workspace directory. "
+    _tool(remote_ops.remote_exec, "Requires full-access. Run a shell command on the remote host in a workspace directory. "
           "Use background=true with remote_job for commands expected to take longer than ~30 seconds "
           "to avoid MCP request timeouts.",
           read_only=False, destructive=True, idempotent=False, open_world=True,
@@ -121,7 +121,10 @@ def tool_result(params, roots=None, cwd=None):
         workspace = binding.resolve_binding(kwargs.pop("workspace", None), roots, cwd)
         result = handler(workspace, **kwargs)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return {"isError": True, "content": [{"type": "text", "text": str(error)}]}
+        reply = {"isError": True, "content": [{"type": "text", "text": str(error)}]}
+        if getattr(error, "code", None) == "SSH_COOLDOWN":
+            reply["structuredContent"] = {"code": error.code, "retryable": True}
+        return reply
     anchor = f"[ferret-remote | {workspace.probe_host}:{workspace.remote_path} | cache: {workspace.cache_dir}]"
     return {"content": [{"type": "text", "text": f"{json.dumps(result, ensure_ascii=True)}\n{anchor}"}]}
 

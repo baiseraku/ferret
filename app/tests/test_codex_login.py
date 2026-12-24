@@ -1,0 +1,226 @@
+"""Isolated NDJSON login tests. Real OAuth start/cancel is explicitly opt-in."""
+import json
+import os
+from pathlib import Path
+import selectors
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from urllib.parse import urlsplit
+
+from scripts.codex_switch import login_flow
+
+
+CLI = Path(login_flow.__file__).with_name("cli.py")
+MOCK = r'''
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import time
+
+root = Path(os.environ["TEST_ROOT"])
+mode = os.environ["TEST_MODE"]
+home = Path(os.environ["CODEX_HOME"])
+assert Path.cwd() == home == Path.home()
+assert stat.S_IMODE(home.stat().st_mode) == 0o700
+assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+config = (home / "config.toml").read_text()
+assert 'cli_auth_credentials_store = "file"' in config
+assert "check_for_update_on_startup = false" in config
+assert "[analytics]\nenabled = false" in config
+assert "OPENAI_API_KEY" not in os.environ
+(root / "temporary").write_text(str(home))
+print("private-upstream-message", file=sys.stderr, flush=True)
+
+def get(method):
+    req = json.loads(sys.stdin.readline())
+    assert req["method"] == method
+    return req
+
+def send(value):
+    print(json.dumps(value), flush=True)
+
+def completed(ok, ident="login-1"):
+    send(dict(method="account/login/completed", params=dict(
+        success=ok, loginId=ident, error="private-upstream-message")))
+
+init = get("initialize")
+client = init["params"]["clientInfo"]
+assert client["name"] == "ferret" and client["version"] == "1.0.1"
+send(dict(id=init["id"], result={}))
+assert "id" not in get("initialized")
+start = get("account/login/start")
+assert start["params"] == dict(type="chatgpt")
+if mode == "start_failure":
+    send(dict(id=start["id"], error={"message": "private-upstream-message"}))
+    sys.exit()
+if mode == "early_exit":
+    sys.exit(9)
+url = "https://auth.openai.com/oauth/authorize?state=fiction"
+if mode == "invalid_url":
+    url = "https://auth.openai.com@other.invalid/oauth/authorize"
+send(dict(id=start["id"], result=dict(type="chatgpt", authUrl=url, loginId="login-1")))
+send(dict(method="account/updated", params={"message": "private-upstream-message"}))
+completed(False, "irrelevant")
+if mode in ("cancel", "timeout", "invalid_url"):
+    cancel = get("account/login/cancel")
+    assert cancel["params"] == {"loginId": "login-1"}
+    (root / "canceled").touch()
+    send(dict(id=cancel["id"], result={"status": "canceled"}))
+elif mode == "failure":
+    completed(False)
+elif mode == "missing_auth":
+    completed(True)
+else:
+    while not (root / "continue").exists():
+        time.sleep(.02)
+    value = dict(auth_mode="chatgpt", tokens=dict(account_id="example-workspace",
+                 access_token="fiction-access", refresh_token="fiction-refresh"),
+                 extra={"future": True})
+    (home / "auth.json").write_text(json.dumps(value))
+    completed(True)
+sys.stdin.read()
+'''
+
+
+class LoginTests(unittest.TestCase):
+    def setUp(self):
+        box = tempfile.TemporaryDirectory()
+        self.addCleanup(box.cleanup)
+        self.root = Path(box.name).resolve()
+        self.home = self.root / "untouched"
+        self.home.mkdir()
+        (self.home / "auth.json").write_bytes(b"original")
+        self.vault = self.root / "vault"
+        self.mock = self.root / "mock-codex"
+        self.mock.write_text("#!" + sys.executable + "\n" + MOCK, encoding="utf-8")
+        self.mock.chmod(0o700)
+        trap = self.root / "open"
+        trap.write_text('#!/bin/sh\ntouch "$TEST_ROOT/browser-called"\nexit 1\n')
+        trap.chmod(0o700)
+        self.env = dict(HOME=str(self.root), CODEX_HOME=str(self.home),
+                        FERRET_CODEX_VAULT_DIR=str(self.vault), TEST_ROOT=str(self.root),
+                        FERRET_CODEX_BIN=str(self.mock), OPENAI_API_KEY="fake",
+                        PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                        BROWSER=str(trap), TMPDIR=str(self.root), LANG="en_US.UTF-8")
+
+    def start(self, mode, timeout=15, binary=None):
+        env = dict(self.env, TEST_MODE=mode)
+        if binary:
+            env["FERRET_CODEX_BIN"] = binary
+        self.proc = subprocess.Popen(
+            [sys.executable, "-B", str(CLI), "accounts", "login", "--label", "工作",
+             "--timeout", str(timeout)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env=env, cwd=self.root, bufsize=0)
+        self.addCleanup(self.close_process, self.proc)
+
+    def close_process(self, proc=None):
+        proc = proc or self.proc
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=8)
+        proc.stdout.close()
+        proc.stderr.close()
+
+    def event(self):
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.proc.stdout, selectors.EVENT_READ)
+            if not selector.select(20):
+                self.fail("Login event timeout")
+        line = self.proc.stdout.readline()
+        if not line:
+            self.fail("Missing login event")
+        for value in (b"fiction-access", b"fiction-refresh", b"example-workspace",
+                      b"private-upstream-message"):
+            if value in line:
+                self.fail("Private data in login output")
+        try:
+            return json.loads(line)
+        except ValueError:
+            self.fail("Invalid NDJSON")
+
+    def check_link(self):
+        first = self.event()
+        if first.get("event") != "auth_url":
+            self.fail("No login URL: " + str(first.get("errorCode")))
+        self.assertTrue(bool(first.get("loginId")))
+        url = urlsplit(first["authUrl"])
+        self.assertTrue(url.scheme == "https" and url.netloc == "auth.openai.com" and bool(url.path))
+        self.assertFalse((self.root / "browser-called").exists())
+
+    def finish(self, code=None):
+        result = self.event()
+        self.assertEqual(result.get("event"), "completed")
+        temp = self.root / "temporary"
+        if temp.exists():
+            self.assertFalse(Path(temp.read_text()).exists())
+        self.assertFalse(any(self.root.glob("ferret-login-*")))
+        self.assertEqual(self.proc.wait(timeout=6), 1 if code else 0)
+        self.assertFalse(self.proc.stdout.read())
+        self.assertFalse(self.proc.stderr.read())
+        self.assertEqual(result["ok"], not code)
+        if code:
+            self.assertEqual(result["errorCode"], code)
+            self.assertTrue(result["error"])
+            self.assertFalse(self.vault.exists())
+        self.assertEqual((self.home / "auth.json").read_bytes(), b"original")
+        self.assertEqual(list(self.home.iterdir()), [self.home / "auth.json"])
+        self.assertFalse((self.root / "browser-called").exists())
+        return result
+
+    def test_success(self):
+        self.start("success")
+        self.check_link()
+        self.assertIsNone(self.proc.poll())
+        self.assertFalse(self.vault.exists())
+        (self.root / "continue").touch()
+        account = self.finish()["account"]
+        self.assertEqual(account["label"], "工作")
+        meta = json.loads((self.vault / "accounts.json").read_bytes())
+        self.assertEqual(meta["accounts"], [account])
+        slot = self.vault / "snapshots" / (account["id"] + ".auth.json")
+        self.assertEqual(stat.S_IMODE(slot.stat().st_mode), 0o600)
+        self.assertTrue(json.loads(slot.read_bytes())["extra"]["future"])
+
+    def test_cancel_signals(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(sig=sig):
+                self.start("cancel")
+                self.check_link()
+                self.proc.send_signal(sig)
+                self.assertEqual(self.finish("canceled")["error"], "已取消登录")
+                (self.root / "canceled").unlink()
+                self.close_process()
+
+    def test_timeout(self):
+        self.start("timeout", timeout=1.5)
+        self.check_link()
+        self.finish("canceled")
+        self.assertTrue((self.root / "canceled").exists())
+
+    def test_failure_redaction(self):
+        for mode, code in (("failure", "login_failed"), ("start_failure", "login_failed"),
+                           ("missing_auth", "enroll_failed"), ("early_exit", "server_failed"),
+                           ("invalid_url", "invalid_login_url")):
+            with self.subTest(mode=mode):
+                self.start(mode)
+                if mode in ("failure", "missing_auth"):
+                    self.check_link()
+                self.finish(code)
+                self.close_process()
+
+    @unittest.skipUnless(os.getenv("FERRET_TEST_REAL_CODEX_LOGIN") == "1",
+                         "requires an explicit local OAuth start/cancel smoke test")
+    def test_real_start_cancel(self):
+        binary = shutil.which("codex")
+        self.assertTrue(binary)
+        self.start("real", binary=binary)
+        self.check_link()
+        self.proc.terminate()
+        self.finish("canceled")

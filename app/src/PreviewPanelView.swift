@@ -1,17 +1,16 @@
 import AppKit
 
 final class PreviewPanelView: NSView {
-    private let title = makeLabel("", size: 15, weight: .semibold)
+    let titleView = PreviewScrollableTitleView()
     private let source = makeLabel("", size: 11, weight: .semibold, color: Theme.accent)
     private let sourceBadge = GlassPlate(radius: GlassRadius.badge, fill: Theme.accentSoft, stroke: .clear)
     private let sessionLabel = makeLabel("", size: 11, weight: .medium, color: Theme.mutedText)
-    private let sessionBadge = GlassPlate(radius: GlassRadius.badge)
+    let sessionBadge = GlassPlate(radius: GlassRadius.badge)
+    private var wantsSessionBadge = false
     private let sessionBar = PreviewSessionBar()
-    private let caption = NSTextField(wrappingLabelWithString: "")
-    private let metadata = makeLabel("", size: 11, color: Theme.mutedText, monospaced: true)
-    private let message = makeLabel("", size: 11, color: Theme.mutedText)
-    private let infoBar = GlassPlate(radius: GlassRadius.telemetry)
-    private let canvas = GlassPlate(radius: GlassRadius.card)
+    private var captionItemID: [String?]?
+    let captionOverlay = PreviewCaptionOverlay()
+    let canvas = GlassPlate(radius: GlassRadius.card)
     private let filesCard = GlassPlate(radius: GlassRadius.card)
     private let files = PreviewFileList()
     let annotations = PreviewAnnotationSidebar()
@@ -67,28 +66,37 @@ final class PreviewPanelView: NSView {
             controls[action] = button
         }
         func group(_ actions: [Action]) -> NSView {
-            glassGroup(actions.compactMap { controls[$0] }.map { glassControl($0) }, spacing: 4)
+            let container = glassGroup(actions.compactMap { controls[$0] }.map { glassControl($0) }, spacing: 4)
+            container.setContentCompressionResistancePriority(.required, for: .horizontal)
+            return container
         }
         zoomControls = group([.zoomOut, .zoomIn, .zoomFit, .zoomActual])
         let fileControls = group([.annotate, .refresh, .reveal, .open, .copy])
         let windowControls = group([.pin, .clear])
         pinView(source, in: sourceBadge, horizontal: 7, vertical: 2)
         source.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sourceBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         pinView(sessionLabel, in: sessionBadge, horizontal: 7, vertical: 2)
         sessionLabel.lineBreakMode = .byTruncatingTail
-        sessionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sessionLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        sessionBadge.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        sessionBadge.widthAnchor.constraint(lessThanOrEqualToConstant: 148).isActive = true
         sessionBadge.isHidden = true
         sessionBar.isHidden = true
-        title.lineBreakMode = .byTruncatingTail
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         normalControls = workspaceHorizontal([zoomControls, fileControls, windowControls], spacing: 8)
         normalControls.detachesHiddenViews = true
+        normalControls.setContentCompressionResistancePriority(.required, for: .horizontal)
+        annotationToolbar.setContentCompressionResistancePriority(.required, for: .horizontal)
         annotationToolbar.isHidden = true
-        let header = workspaceHorizontal([brand, title, sourceBadge, sessionBadge, NSView(),
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
+        let header = workspaceHorizontal([brand, titleView, sourceBadge, sessionBadge, spacer,
                                           normalControls, annotationToolbar], spacing: 8)
         header.setCustomSpacing(7, after: brand)
         header.detachesHiddenViews = true
+        titleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
 
         filesCard.wantsLayer = true
         filesCard.layer?.masksToBounds = true
@@ -101,30 +109,14 @@ final class PreviewPanelView: NSView {
         body.alignment = .top
         body.detachesHiddenViews = true
 
-        caption.font = .systemFont(ofSize: 12)
-        caption.textColor = .labelColor
-        caption.maximumNumberOfLines = 3
-        caption.lineBreakMode = .byTruncatingTail
-        caption.isSelectable = true
-        caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        metadata.setContentHuggingPriority(.required, for: .horizontal)
-        metadata.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        let leftInfo = NSStackView(views: [caption, message])
-        leftInfo.orientation = .vertical
-        leftInfo.alignment = .leading
-        leftInfo.spacing = 3
-        leftInfo.detachesHiddenViews = true
-        let infoRow = workspaceHorizontal([leftInfo, NSView(), metadata], spacing: 10)
-        pinView(infoRow, in: infoBar, horizontal: 12, vertical: 7)
-
-        let column = NSStackView(views: [header, sessionBar, body, infoBar])
+        let column = NSStackView(views: [header, sessionBar, body])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 8
         column.detachesHiddenViews = true
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
+        addSubview(captionOverlay)
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: topAnchor, constant: 34),
             column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
@@ -136,17 +128,36 @@ final class PreviewPanelView: NSView {
             canvas.heightAnchor.constraint(equalTo: body.heightAnchor),
             filesCard.heightAnchor.constraint(equalTo: body.heightAnchor),
             annotations.heightAnchor.constraint(equalTo: body.heightAnchor),
-            infoBar.widthAnchor.constraint(equalTo: column.widthAnchor),
+            captionOverlay.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
+            captionOverlay.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
+            captionOverlay.topAnchor.constraint(equalTo: canvas.topAnchor),
+            captionOverlay.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func layout() {
+        updateSessionBadgeVisibility()
+        super.layout()
+    }
+
+    private func updateSessionBadgeVisibility() {
+        guard wantsSessionBadge else { sessionBadge.isHidden = true; return }
+        let controls = annotationToolbar.isHidden ? normalControls.fittingSize.width : annotationToolbar.fittingSize.width
+        let fixed: CGFloat = 24 + 18 + 7 + sourceBadge.fittingSize.width + controls + 32
+        let availableForTitleAndBadge = bounds.width - fixed
+        let badgeNeed = min(148, ceil(sessionLabel.intrinsicContentSize.width) + 14)
+        sessionBadge.isHidden = availableForTitleAndBadge < 120 + max(56, badgeNeed)
+    }
+
     func render(items: [PreviewItem], index: Int?, sessions: [PreviewSession],
                 selectedSessionId: String?, pinned: Bool, reviewing: PreviewAnnotationExport? = nil) {
         let item = index.map { items[$0] }
-        title.stringValue = reviewing?.title ?? item?.title ?? "文件预览"
-        title.toolTip = reviewing?.url.path ?? item?.localPath
+        let displayTitle = reviewing?.title ?? item?.title ?? "文件预览"
+        titleView.setTitle(displayTitle)
+        let pathTip = reviewing?.url.path ?? item?.localPath
+        titleView.toolTip = pathTip.map { "\(displayTitle)\n\($0)" } ?? displayTitle
         source.stringValue = reviewing == nil ? (item?.source.label ?? "") : "标注"
         sourceBadge.isHidden = item == nil && reviewing == nil
 
@@ -159,12 +170,16 @@ final class PreviewPanelView: NSView {
         let showHeaderBadge = reviewing == nil && !multiSession && item != nil
             && singleLabel != nil && singleLabel != PreviewSession.defaultLabel
         sessionLabel.stringValue = singleLabel ?? ""
-        sessionBadge.isHidden = !showHeaderBadge
+        wantsSessionBadge = showHeaderBadge
+        updateSessionBadgeVisibility()
         sessionBadge.toolTip = singleLabel.map { "来自对话：\($0)" }
 
-        caption.stringValue = reviewing == nil ? (item?.caption ?? "") : ""
-        caption.isHidden = caption.stringValue.isEmpty
-        caption.toolTip = item?.caption
+        let identity: [String?]? = item.map { [$0.sessionId, $0.localPath, $0.path, $0.page.map(String.init)] }
+        if captionItemID != identity {
+            captionItemID = identity
+            captionOverlay.setCaptionHiddenByUser(false)
+        }
+        captionOverlay.setCaption(reviewing == nil ? item?.caption : nil)
         filesCard.isHidden = items.isEmpty || (reviewing == nil && items.count == 1)
         files.render(items: filesCard.isHidden ? [] : items, selected: reviewing == nil ? index : nil,
                      showSessionSubtitle: multiSession && selectedSessionId == nil)
@@ -178,7 +193,6 @@ final class PreviewPanelView: NSView {
         controls[.clear]?.toolTip = clearLabel
         controls[.clear]?.setAccessibilityLabel(clearLabel)
         setPinned(pinned)
-        updateInfoBarVisibility()
     }
 
     func setPinned(_ pinned: Bool) {
@@ -202,6 +216,20 @@ final class PreviewPanelView: NSView {
         pinView(preview, in: canvas, horizontal: 1, vertical: 1)
     }
 
+    func allowsWindowBackgroundDrag(at windowPoint: NSPoint) -> Bool {
+        let point = convert(windowPoint, from: nil)
+        guard bounds.contains(point) else { return true }
+        if titleView.canScrollHorizontally && convert(titleView.bounds, from: titleView).contains(point) {
+            return false
+        }
+        let interactive: [NSView] = [canvas, filesCard, annotations, sessionBar]
+        return !interactive.contains { !$0.isHidden && convert($0.bounds, from: $0).contains(point) }
+    }
+
+    func containsCanvasPoint(_ windowPoint: NSPoint) -> Bool {
+        convert(canvas.bounds, from: canvas).contains(convert(windowPoint, from: nil))
+    }
+
     func setAnnotationAvailable(_ available: Bool) { controls[.annotate]?.isEnabled = available }
 
     func setAnnotationMode(_ editing: Bool) {
@@ -220,6 +248,12 @@ final class PreviewPanelView: NSView {
         }
         setNavigationEnabled(!editing, in: files)
         setNavigationEnabled(!editing, in: sessionBar)
+        captionOverlay.setEditingHidden(editing)
+        updateSessionBadgeVisibility()
+    }
+
+    func toggleCaptionVisibility() {
+        captionOverlay.toggleCaptionVisibility()
     }
 
     private func setNavigationEnabled(_ enabled: Bool, in view: NSView) {
@@ -229,28 +263,17 @@ final class PreviewPanelView: NSView {
 
     func setAnnotationMetadata(_ export: PreviewAnnotationExport, detail: String?) {
         let size = ByteCountFormatter.string(fromByteCount: Int64(export.bytes), countStyle: .file)
-        metadata.stringValue = [detail, size].compactMap { $0 }.joined(separator: " · ")
-        metadata.isHidden = false
-        updateInfoBarVisibility()
+        captionOverlay.setMetadata([detail, size].compactMap { $0 }.joined(separator: " · "))
     }
 
     func setMetadata(_ detail: String?, item: PreviewItem?) {
         let size = item?.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        metadata.stringValue = [detail, size].compactMap { $0 }.joined(separator: " · ")
-        metadata.isHidden = metadata.stringValue.isEmpty
-        updateInfoBarVisibility()
+        captionOverlay.setMetadata([detail, size].compactMap { $0 }.joined(separator: " · "))
     }
 
     func feedback(_ text: String, refreshing: Bool = false) {
-        message.stringValue = text
-        message.toolTip = text
-        message.isHidden = text.isEmpty
+        captionOverlay.setFeedback(text, refreshing: refreshing)
         if refreshing { controls[.refresh]?.isEnabled = false }
-        updateInfoBarVisibility()
-    }
-
-    private func updateInfoBarVisibility() {
-        infoBar.isHidden = caption.isHidden && message.isHidden && metadata.isHidden
     }
 
     @objc private func clicked(_ sender: NSButton) { onAction?(Action.allCases[sender.tag]) }

@@ -40,7 +40,7 @@ class HookConfigTests(MirrorFixture):
     def test_document_refresh_does_not_modify_existing_hooks(self):
         workspace = self.create()
         path = workspace.mirror_dir / ".agents" / "hooks.json"
-        path.parent.mkdir()
+        path.parent.mkdir(exist_ok=True)
         extra = {"other": {"SessionStart": [{"type": "command", "command": "true", "timeout": 2}]}}
         current = json.dumps({**extra, GROUP: {"obsolete": True}})
         path.write_text(current)
@@ -77,15 +77,15 @@ class HookProtocolTests(MirrorFixture):
         workspace = self.create()
         mirror = workspace.mirror_dir
         process_dir = mirror / ".agents"
-        process_dir.mkdir()
+        process_dir.mkdir(exist_ok=True)
         for fields in ({"cwd": str(mirror), "workspacePaths": [str(self.state)]},
                        {"cwd": "", "workspacePaths": [str(mirror)]}):
             result = self.hook(process_dir, "SessionStart", client=True, **fields)
             message = result["injectSteps"][0]["systemMessage"]["systemMessage"]
             for expected in (f"probe:{self.remote}", workspace.sandbox,
                              f'workspace="{mirror}"', str(workspace.cache_dir), "remote_exec",
-                             "remote_cache_pull", "localPaths", "localPath",
-                             "remote_write", "remote_edit"):
+                             "提及文件无需下载"):
+                self.assertNotIn("remote_cache_pull", message)
                 self.assertIn(expected, message)
         self.assertEqual(self.hook(process_dir, "SessionStart", client=True, workspacePaths=[]), {})
         self.assertEqual(self.hook(process_dir, "SessionStart", cwd=str(self.state),
@@ -94,7 +94,7 @@ class HookProtocolTests(MirrorFixture):
     def test_local_shell_commands_are_not_blocked_in_mirror(self):
         workspace = self.create()
         mirror = workspace.mirror_dir
-        (mirror / ".agents").mkdir()
+        (mirror / ".agents").mkdir(exist_ok=True)
         commands = (
             "pytest",
             "ls -lt cache",
@@ -121,7 +121,7 @@ class HookProtocolTests(MirrorFixture):
     def test_write_and_edit_protect_lexical_and_resolved_mirror_paths(self):
         workspace = self.create()
         mirror = workspace.mirror_dir
-        (mirror / ".agents").mkdir()
+        (mirror / ".agents").mkdir(exist_ok=True)
         cache = workspace.cache_dir
         (cache / "outside").symlink_to(self.state, target_is_directory=True)
         alias = self.state / "mirror-alias"

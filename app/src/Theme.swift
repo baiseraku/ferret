@@ -22,6 +22,8 @@ enum Theme {
     static let rowSelected = adaptive(.black.withAlphaComponent(0.11), .white.withAlphaComponent(0.14))
     static let rowSelectedBorder = adaptive(.black.withAlphaComponent(0.08), .white.withAlphaComponent(0.15))
     static let glassRim = adaptive(.white.withAlphaComponent(0.82), .white.withAlphaComponent(0.15))
+    static let floatingCaptionWash = adaptive(.white.withAlphaComponent(0.32), hex(0x111317).withAlphaComponent(0.42))
+    static let floatingCaptionRim = adaptive(.black.withAlphaComponent(0.10), .white.withAlphaComponent(0.18))
     static let sheetRowBG = adaptive(hex(0x636F83).withAlphaComponent(0.095), hex(0x30333A).withAlphaComponent(0.58))
     static let sheetRowBorder = adaptive(hex(0x373F4E).withAlphaComponent(0.25), .white.withAlphaComponent(0.16))
     static let border = adaptive(.black.withAlphaComponent(0.15), .white.withAlphaComponent(0.20))

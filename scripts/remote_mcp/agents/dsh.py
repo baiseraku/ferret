@@ -9,6 +9,7 @@ from .formats.yaml_config import YamlMCP
 from .native_components import MCPComponent
 from .quota_component import QuotaComponent, credential_modified
 from .preview_component import PreviewComponent
+from .manage_component import ManageComponent
 
 
 class DSHAdapter(AgentAdapter):
@@ -18,6 +19,7 @@ class DSHAdapter(AgentAdapter):
 
     def mount_components(self):
         self.attach("preview", PreviewComponent(self, self._target))
+        self.attach("manage", ManageComponent(self, self._target))
         self.attach("mcp", MCPComponent(self, self._target, scopes=("global",), prepare=self._clear_profiles))
         self.attach("quota", DeepSeekQuota(self))
 

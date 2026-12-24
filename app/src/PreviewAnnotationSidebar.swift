@@ -80,6 +80,8 @@ final class PreviewAnnotationSidebar: GlassPlate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
     func render(_ exports: [PreviewAnnotationExport], selection: URL?) {
         isHidden = exports.isEmpty
         title.stringValue = "标注 (\(exports.count))"
@@ -179,6 +181,8 @@ private final class AnnotationCard: GlassPlate, NSDraggingSource {
               ] as CFDictionary) else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let view = super.hitTest(point) else { return nil }

@@ -6,6 +6,7 @@ from .formats.json_config import JsonEntry, JsonHookGroups, object_at
 from .quota_component import QuotaComponent, profile_matches
 from .native_components import HookComponent, MCPComponent
 from .preview_component import PreviewComponent
+from .manage_component import ManageComponent
 
 
 class MiniMaxAdapter(AgentAdapter):
@@ -15,6 +16,7 @@ class MiniMaxAdapter(AgentAdapter):
 
     def mount_components(self):
         self.attach("preview", PreviewComponent(self, self._mcp_target))
+        self.attach("manage", ManageComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target))
         self.attach("hooks", HookComponent(self, self._hook_target, trust_scopes=("project",),
                                            prepare=self._ensure_hook_enabled))

@@ -8,7 +8,7 @@ func runQuotaScrollTests() throws {
     }
 
     func checkBottomGap(_ content: QuotaPopoverViewController) {
-        let card = uiDescendants(content.view).compactMap { $0 as? QuotaCardView }.last!
+        let card = content.modelCard
         let frame = card.convert(card.bounds, to: content.view)
         expect(abs(frame.minY - 12) < 0.001, "last card is 12 pt above the shell")
         expect(frame.minX == 12 && content.view.bounds.maxX - frame.maxX == 12, "card has matching side gaps")

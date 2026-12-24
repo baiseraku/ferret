@@ -83,6 +83,33 @@ enum LiquidGlassCapture {
         }
     }
 
+    static func settingsPreview(to folder: URL) throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        app.finishLaunching()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (tone, name) in appearances {
+            let appearance = NSAppearance(named: name)!
+            app.appearance = appearance
+            try renderSettings(to: folder, appearance: appearance, tone: tone)
+        }
+    }
+
+    private static func renderSettings(to folder: URL, appearance: NSAppearance, tone: String) throws {
+        let panel = LiquidGlassFixture.agentPanel(appearance: appearance)
+        let panelWindow = panel.window!
+        panelWindow.contentView!.layoutSubtreeIfNeeded()
+        panelWindow.displayIfNeeded()
+        settle()
+        try render(panelWindow.contentView!, to: folder.appendingPathComponent(agentPanelName(tone)))
+        let tabs = uiDescendants(panel.content).compactMap { $0 as? NSSegmentedControl }.first!
+        tabs.selectedSegment = 1
+        tabs.sendAction(tabs.action, to: tabs.target)
+        panelWindow.contentView!.layoutSubtreeIfNeeded()
+        settle()
+        try render(panelWindow.contentView!, to: folder.appendingPathComponent("skill-library-\(tone).png"))
+    }
+
     private static func renderOffscreen(to folder: URL) throws {
         for (tone, name) in appearances {
             let appearance = NSAppearance(named: name)!
@@ -93,15 +120,54 @@ enum LiquidGlassCapture {
                 let content = target.window.contentView!
                 let frame = content.superview.flatMap { $0.bounds.size == size ? $0 : nil } ?? content
                 try render(frame, to: folder.appendingPathComponent(windowName(size, tone: tone)))
+                let page = target.helperPage!
+                target.workspacePage?.isHidden = true
+                page.isHidden = false
+                for mode in [CollaborationMode.native, .t3code] {
+                    page.display(Collaboration(groups: [], notes: [], key: nil, launch: false, mode: mode))
+                    try render(frame, to: folder.appendingPathComponent(mode.rawValue + "-" + windowName(size, tone: tone)))
+                }
+                let helpers = ["数据核对", "日志排查", "结果复核", "文档整理"].enumerated().map { i, name in
+                    Collaboration.Member(id: String(i), name: name, state: i == 0 ? "running" : "completed",
+                                         model: "gpt-6", effort: "medium")
+                }
+                let team = Collaboration.Team(key: "demo", team: "team-001", project: "/Demo", members: helpers)
+                let note = Collaboration.Note(sender: "2", recipient: "0", body: "已完成复核。", stamp: 1797500000)
+                page.display(Collaboration(groups: [team], notes: [note], key: "demo", launch: false))
+                try render(frame, to: folder.appendingPathComponent("helpers-" + windowName(size, tone: tone)))
+                let now = Date().timeIntervalSince1970
+                let parent = Collaboration.Member(id: "t1", name: "agy", state: "idle", model: "agy",
+                                                  effort: nil, address: "t1", canSend: true, keep: true, resume: false,
+                                                  createdAt: now - 4200)
+                let children = helpers.enumerated().map { i, member in
+                    Collaboration.Member(id: member.id, name: member.name, state: i == 0 ? "working" : "idle",
+                                         model: "Codex", effort: nil, address: "t2" + String(i), canSend: i != 0,
+                                         keep: true, resume: true, createdAt: now - 1550 + Double(i) * 310,
+                                         parentID: i == 2 ? nil : (i == 3 ? "2" : "t1"))
+                }
+                let native = Collaboration.Team(key: "workspace:demo", team: "5 个 Agent", project: "/Demo",
+                                                members: children, leader: parent)
+                let notes = [
+                    Collaboration.Note(sender: "user:ferret", recipient: "0", body: "核对导出数据", stamp: now - 1130),
+                    Collaboration.Note(sender: "2", recipient: "0", body: "已完成复核。", stamp: now - 440),
+                    Collaboration.Note(sender: "3", recipient: "user:ferret", body: "文档已整理，核对结果已写入项目记录。\n下一步可按日期复查各项数据，再确认最终版本。", stamp: now - 120)
+                ]
+                page.display(Collaboration(groups: [native], notes: notes, key: native.key, launch: false,
+                                           core: "online", autoKeep: true,
+                                           links: [PeerLink(id: "x", a: "t1", b: "2", first: "sent", second: "sent")]))
+                try render(frame, to: folder.appendingPathComponent("herdr-" + windowName(size, tone: tone)))
+                if let list = page.subviews.compactMap({ ($0 as? NSScrollView)?.documentView as? MessageCards }).first {
+                    list.cards.last?.header.performClick(nil)
+                    try render(frame, to: folder.appendingPathComponent("expanded-" + windowName(size, tone: tone)))
+                    let bar = page.subviews.compactMap { $0 as? TimelineScroll }.first!
+                    bar.move(to: now - 980)
+                    try render(frame, to: folder.appendingPathComponent("history-" + windowName(size, tone: tone)))
+                }
+                target.showWorkspacePage()
             }
 
-            let panel = LiquidGlassFixture.agentPanel(appearance: appearance)
-            let panelWindow = panel.window!
-            panelWindow.contentView!.layoutSubtreeIfNeeded()
-            panelWindow.displayIfNeeded()
-            settle()
-            try render(panelWindow.contentView!, to: folder.appendingPathComponent(agentPanelName(tone)))
-
+            try renderAccounts(to: folder, tone: tone)
+            try renderSettings(to: folder, appearance: appearance, tone: tone)
             let previewPanel = try makePreviewPanel(appearance: appearance)
             let previewWindow = previewPanel.window!
             let previewContent = previewWindow.contentView!
@@ -187,6 +253,41 @@ enum LiquidGlassCapture {
             throw CaptureError.failed(file.lastPathComponent)
         }
         print("\(image.pixelsWide)×\(image.pixelsHigh) \(file.path)")
+    }
+
+    private static func renderAccounts(to folder: URL, tone: String) throws {
+        let client = CodexSwitchClient(runner: { args in
+            if args.prefix(2).joined(separator: " ") == "quota check" {
+                let accounts = ["工作账号", "备用账号"].enumerated().map { i, name in
+                    let windows = [18000, 604800].map { duration in
+                        let value = duration == 18000 ? (i == 0 ? 8.0 : 91.0) : 65.0
+                        return CodexQuotaWindow(windowId: String(duration), durationSeconds: duration,
+                            label: "", remainingPercent: value, rawRemainingPercent: value,
+                            resetsAt: nil, resetsAtEpoch: Date().timeIntervalSince1970 + 3600, isLow: value < 10)
+                    }
+                    return CodexQuotaAccount(id: String(i), label: name, accountKey: String(i), isActive: i == 0,
+                                             status: "fresh", errorCode: nil, plan: nil, windows: windows)
+                }
+                let magpie = CodexMagpieState(openaiBaseUrl: nil, pointsToMagpie3425: false,
+                                              mcpCountOn3425: 0, conflictWarning: nil)
+                return try JSONEncoder().encode(CodexQuotaCheckReply(ok: true, thresholdPercent: 10,
+                    sampledAt: "", activeAccountKey: "0", magpieState: magpie, accounts: accounts, lowAlerts: []))
+            }
+            if args.first == "accounts" { return Data(#"{"ok":true,"hasPending":false}"#.utf8) }
+            return try JSONEncoder().encode(CodexSessionsReply(ok: true, hcAvailable: true, allIdle: true,
+                blockingCount: 0, managedRestorableCount: 0, sessions: []))
+        })
+        let owner = CodexSwitchCoordinator(client: client)
+        owner.refreshState()
+        try codexWait { !owner.busy }
+        let panel = CodexAlertPanel(coordinator: owner)
+        let host = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 60, height: 40),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+        defer { panel.close(animated: false) }
+        guard panel.show(relativeTo: host.contentView, expanded: true, alerts: [], refresh: false),
+              let view = host.childWindows?.first?.contentView else { throw CaptureError.noWindow }
+        settle()
+        try render(view, to: folder.appendingPathComponent("accounts-\(tone).png"))
     }
 
     private static func render(_ view: NSView, to file: URL) throws {

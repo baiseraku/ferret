@@ -222,6 +222,8 @@ def check_sandbox(mode, operation, remote_target, remote_root):
         raise ValueError("Unknown sandbox mode or operation")
     if mode == "read-only" and operation != "read":
         raise PermissionError(f"read-only sandbox denies {operation}")
+    if mode == "workspace-write" and operation == "exec":
+        raise PermissionError("workspace-write 禁止执行远程命令或终止任务。仅 full-access 允许，勿自行修改权限。")
     if mode == "workspace-write" and operation in WRITE_OPERATIONS:
         root = PurePosixPath(normalize_remote_path(remote_root))
         if not remote_target.startswith("/"):

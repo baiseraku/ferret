@@ -36,6 +36,10 @@ struct AgentStatus: Decodable, Identifiable {
     let legacyMagpieDetected: Bool
     let features: [String: AgentFeatureStatus]?
 
+    var showsInSettings: Bool {
+        installed || enabled || legacyMagpieDetected || managedFeatures.values.contains { $0.enabled }
+    }
+
     var managedFeatures: [String: AgentFeatureStatus] {
         if let features, features["remote"] != nil { return features }
         var values = features ?? [:]

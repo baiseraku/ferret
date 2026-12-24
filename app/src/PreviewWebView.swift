@@ -4,10 +4,15 @@ import WebKit
 final class PreviewWebView: NSView, PreviewRenderer, WKNavigationDelegate {
     let webView: WKWebView
     var view: NSView { self }
-    var detail: String? { nil }
+    var supportsZoom: Bool { webView.superview != nil }
+    var detail: String? {
+        guard webView.superview != nil, abs(webView.magnification - 1) >= 0.005 else { return nil }
+        return "\(Int((webView.magnification * 100).rounded()))%"
+    }
     var detailChanged: (() -> Void)?
     private(set) var supportsAnnotation = false
     private let item: PreviewItem
+    private var magnificationObserver: NSKeyValueObservation?
 
     init(item: PreviewItem, kind: PreviewKind) {
         self.item = item
@@ -19,12 +24,47 @@ final class PreviewWebView: NSView, PreviewRenderer, WKNavigationDelegate {
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(frame: .zero)
+        webView.allowsMagnification = true
         webView.navigationDelegate = self
+        magnificationObserver = webView.observe(\.magnification, options: [.new]) { [weak self] _, _ in
+            self?.detailChanged?()
+        }
         pinView(webView, in: self, horizontal: 0, vertical: 0)
         load(kind: kind)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func zoom(_ action: PreviewZoom) {
+        guard webView.superview != nil else { return }
+        let target: CGFloat
+        switch action {
+        case .out: target = webView.magnification / 1.25
+        case .zoomIn: target = webView.magnification * 1.25
+        case .fit, .actual: target = 1.0
+        }
+        setWebMagnification(target, centeredAt: NSPoint(x: webView.bounds.midX, y: webView.bounds.midY))
+    }
+
+    func setWebMagnification(_ value: CGFloat, centeredAt point: NSPoint) {
+        let clamped = max(0.25, min(5.0, value))
+        webView.setMagnification(clamped, centeredAt: point)
+        detailChanged?()
+    }
+
+    func magnify(by magnification: CGFloat, at pointInSelf: NSPoint) {
+        guard webView.superview != nil else { return }
+        setWebMagnification(webView.magnification * exp(magnification),
+                            centeredAt: webView.convert(pointInSelf, from: self))
+    }
+
+    func toggleSmartZoom(at pointInSelf: NSPoint) {
+        guard webView.superview != nil else { return }
+        let target: CGFloat = abs(webView.magnification - 1.0) <= 0.05 ? 1.6 : 1.0
+        setWebMagnification(target, centeredAt: webView.convert(pointInSelf, from: self))
+    }
 
     static let networkRules = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]"#
     private static var rules: WKContentRuleList?

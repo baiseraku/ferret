@@ -30,10 +30,15 @@ struct WorkspaceTests {
             }
             return
         }
+        if arguments.count == 3 && arguments[1] == "--preview-settings" {
+            try LiquidGlassCapture.settingsPreview(to: URL(fileURLWithPath: arguments[2]))
+            return
+        }
         try checkConfiguration()
         checkSSHHelpers()
         try checkResponses()
         try checkProcess()
+        try runReviewRegressionTests()
         runProxyHealthTests()
         runQuotaTests()
         runQuotaReviewTests()
@@ -42,11 +47,22 @@ struct WorkspaceTests {
         try runUnifiedQuotaTests()
         try runQuotaPaceTests()
         try runQuotaScrollTests()
+        try runQwenTests()
+        runProxySettingsTests()
         try runLiquidGlassTests()
+        try runManagementTests()
+        runCollaborationViewTests()
+        try runCodexQuickSwitchTests()
+        try runDesktopTests()
+        try runQuotaReuseTests()
+        try runCodexDeferredSwitchTests()
+        try runCodexParentNotifyTests()
         try runPreviewTests()
         try runPreviewAnnotationTests()
         try runStatusBarIconTests()
         runMiniMaxQuotaTests()
+        try runCodexSwitchTests()
+        try runCodexLoginTests()
         print("PASS: \(checks) workspace checks")
     }
 
@@ -132,6 +148,7 @@ struct WorkspaceTests {
         let invalid = try decode(AppConfig.self, #"{"servers":[],"magpieScope":"unknown","agentScope":"unknown"}"#)
         expect(invalid.agentScope == .project, "invalid scope falls back to project")
         let agentPath = folder.appendingPathComponent("agent-state.json").path
+        workspaces.collaborationMode = "t3code"
         try writeConfig(workspaces, to: agentPath)
         let merged = try saveConfigPreservingAgents(changed, to: agentPath)
         expect(merged.servers.map(\.probeHost) == changed.servers.map(\.probeHost) && merged.proxyMode == "tun",
@@ -139,6 +156,7 @@ struct WorkspaceTests {
         expect(merged.agentScope == .global && merged.agentIntegrations == workspaces.agentIntegrations,
                "ordinary App saves retain the current CLI-owned Agent preferences")
 
+        expect(merged.collaborationMode == "t3code", "preserve the selected collaboration mode")
         expect(merged.agentFeatures == workspaces.agentFeatures, "App saves retain CLI-owned MCP preferences")
 
         let oldMirror = try decode(RemoteWorkspace.self, """

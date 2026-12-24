@@ -111,6 +111,41 @@ class AgentAdapterTests(unittest.TestCase):
         self.assertTrue(transaction.commit())
         self.assertEqual(cfg.read_text(), "# Keep name comment\n# Keep args comment\n")
 
+    def test_codex_preserves_tool_approval_subtables_and_rejects_other_subtables(self):
+        self.assertTrue(self.change("codex", "project", True))
+        cfg = self.mirror / ".codex/config.toml"
+        approval = (
+            '\n[mcp_servers.ferret-remote.tools.remote_exec]\n'
+            'approval_mode = "approve"\n\n'
+            '[mcp_servers.ferret-remote.tools.remote_write]\n'
+            'approval_mode = "approve"\n'
+        )
+        cfg.write_text(cfg.read_text() + approval)
+        before = cfg.read_text()
+        self.assertFalse(self.change("codex", "project", True))
+        self.assertEqual(cfg.read_text(), before)
+        mcp, _, mirrors = self.adapters["codex"].status([self.mirror])
+        self.assertTrue(mcp["project"])
+        self.assertEqual(mirrors, 1)
+        # Updating command/args preserves user tool approval subtables as valid TOML.
+        transaction = config_io.Transaction()
+        updated = {"command": "/usr/bin/python3", "args": ["-u", "/tmp/new-server.py"]}
+        TomlMCP(cfg, updated, lambda _: True).revise(transaction, True)
+        self.assertTrue(transaction.commit())
+        self.assertIn('[mcp_servers.ferret-remote.tools.remote_exec]', cfg.read_text())
+        self.assertIn('/tmp/new-server.py', cfg.read_text())
+        # Disabling removes owned server and its tool approval subtables cleanly.
+        transaction = config_io.Transaction()
+        TomlMCP(cfg, updated, lambda item: item == updated).revise(transaction, False)
+        self.assertTrue(transaction.commit())
+        self.assertNotIn("ferret-remote", cfg.read_text())
+        # Non-tools subtables still fail closed as CONFLICT.
+        cfg.write_text('[mcp_servers.ferret-remote]\ncommand = "/usr/bin/python3"\n'
+                       '[mcp_servers.ferret-remote.env]\nFOO = "1"\n')
+        with self.assertRaises(config_io.AgentError) as failure:
+            self.change("codex", "project", True)
+        self.assertEqual(failure.exception.code, "CONFLICT")
+
     def test_dsh_preserves_yaml_tags_and_statements(self):
         original = "# Keep this\n- id: standard\n  config: !env DSH_FIXTURE\n"
         cfg = self.write(self.home, ".dsh/cordis.patch.yml", original)

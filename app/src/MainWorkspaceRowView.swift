@@ -34,7 +34,7 @@ final class MainWorkspaceRowView: GlassPlate {
         let copyPath = icon("doc.on.doc", #selector(AppDelegate.onCopyWorkspacePath(_:)),
                             tooltip: "复制本机镜像的绝对路径")
         refresh = icon("arrow.clockwise", #selector(AppDelegate.onRefreshWorkspaceDocs(_:)),
-                       tooltip: "从远端重新同步规则文件")
+                       tooltip: "刷新规则 · 同步远端规则和本镜像的工作区技能")
         clear = icon("eraser", #selector(AppDelegate.onClearWorkspaceCache(_:)),
                      tooltip: "清理这个镜像的本机缓存")
         delete = icon("trash", #selector(AppDelegate.onDeleteWorkspace(_:)),
@@ -45,6 +45,7 @@ final class MainWorkspaceRowView: GlassPlate {
         name.toolTip = workspace.localPath
         let mode = WorkspaceSandbox(rawValue: workspace.sandbox)?.label ?? workspace.sandbox
         let badge = BadgeView(mode)
+        badge.toolTip = WorkspaceSandbox(rawValue: workspace.sandbox)?.pickerLabel
         let path = makeLabel("\(workspace.probeHost):\(workspace.remotePath)", color: Theme.mutedText,
                              truncating: .byTruncatingMiddle,
                              font: .monospacedSystemFont(ofSize: 12, weight: .regular))

@@ -68,8 +68,8 @@ func runLiquidGlassTests() throws {
         let sidebarViews = uiDescendants(sidebar)
         let sidebarButtons = sidebarViews.compactMap { $0 as? TintButton }
         expect(sidebarViews.filter { $0 is GlassSurface }.count == 1
-               && sidebarButtons.count == 3 && sidebarButtons.allSatisfy { $0.glassSurface == nil },
-               "all three sidebar actions use plain TintButtons inside one glass surface")
+               && sidebarButtons.count == 6 && sidebarButtons.allSatisfy { $0.glassSurface == nil },
+               "all six sidebar actions use plain TintButtons inside one glass surface")
         if name == .aqua {
             let rows = sidebarViews.compactMap { $0 as? ServerRowView }
             let selected = NSColor(cgColor: rows[0].layer!.backgroundColor!)!.usingColorSpace(.sRGB)!
@@ -84,26 +84,25 @@ func runLiquidGlassTests() throws {
         }
         let bento = target.workspaceView!.bento
         let overview = uiDescendants(bento).compactMap { $0 as? GlassPlate }
-        let integrationSummary = uiDescendants(bento).compactMap { $0 as? NSTextField }
-            .first { $0.stringValue.contains("已启用") }!
-        expect(uiDescendants(bento).compactMap { $0 as? NSTextField }.contains {
-            $0.stringValue == "Agent 集成管理"
-        }, "Bento has the Agent integration entry")
+        expect(target.settingsButton?.title == "设置" && target.mcpSettings?.isHidden == true,
+               "MCP settings are a separate sidebar destination")
         for size in LiquidGlassFixture.windowSizes {
             window.setContentSize(size)
             canvas.superview?.layoutSubtreeIfNeeded()
             expect(canvas.bounds.size == size, "window content size")
             expect(sidebar.frame.width == 222 && sidebar.frame.minX == 9, "sidebar floats inside the 240 pt region")
-            expect(overview.count == 2 && abs(overview[0].frame.height - overview[1].frame.height) < 1,
-                   "Bento cards remain equal height")
-            expect(abs(overview[0].frame.width / (bento.bounds.width - 10) - 0.45) < 0.01,
-                   "Bento cards retain the 45/55 width split")
-            let textHeight = (integrationSummary.stringValue as NSString).boundingRect(
-                with: NSSize(width: integrationSummary.bounds.width, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: integrationSummary.font!]
-            ).height
-            expect(integrationSummary.bounds.height + 2 >= textHeight, "Agent overview fits at both window widths")
+            let gearBox = target.settingsButton!.convert(target.settingsButton!.bounds, to: nil)
+            let account = sidebarButtons.first { $0.title == "Codex 账号切换" }!
+            let accountBox = account.convert(account.bounds, to: nil)
+            expect(account.superview === target.settingsButton?.superview && accountBox.size == gearBox.size
+                   && accountBox.minX == gearBox.minX, "Codex and settings share a single sidebar layer")
+            let add = sidebarButtons.first { $0.title == "添加服务器" }!
+            let bottom = sidebar.convert(sidebar.bounds, to: nil).minY
+            expect(abs(gearBox.minY - bottom - 8) < 1 && abs(accountBox.minY - gearBox.maxY - 8) < 1
+                   && add.convert(add.bounds, to: nil).minY > accountBox.maxY,
+                   "server actions precede Codex and bottom-pinned settings")
+            expect(overview.count == 1 && abs(overview[0].frame.width - bento.bounds.width) < 1,
+                   "Mirror overview uses the full width")
             let frame = canvas.superview!
             let hero = target.serverActionButtons.map { $0.convert($0.bounds, to: frame) }
             expect(hero.allSatisfy { frame.bounds.contains($0) && $0.height == 26 }, "Hero controls fit")
@@ -139,15 +138,15 @@ func runLiquidGlassTests() throws {
                "Agent management uses native sheet material")
         let panelViews = uiDescendants(panelSurface)
         let names = Set(panelViews.compactMap { ($0 as? NSTextField)?.stringValue })
-        expect(["Antigravity", "Codex", "DSH", "MiniMax Code", "ZCode", "Workbench"].allSatisfy(names.contains),
-               "Agent management renders all dynamic rows including another Agent ID")
+        expect(["Antigravity", "Codex", "DSH", "MiniMax Code", "Workbench"].allSatisfy(names.contains) && !names.contains("ZCode"),
+               "Agent management renders installed rows and hides uninstalled ones")
         let panelButtons = panelViews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
         expect(!panelButtons.isEmpty && panelButtons.allSatisfy {
             let frame = $0.convert($0.bounds, to: panelSurface)
             return frame.width > 0 && frame.minX >= 0 && frame.maxX <= panelSurface.bounds.maxX + 1
         }, "Agent management controls fit the panel width")
         let panelActions = panelButtons.compactMap { $0 as? TintButton }.filter(\.isEnabled)
-        expect(Set(panelActions.map(\.title)) == ["刷新", "解绑旧 Magpie", "同步镜像", "关闭"],
+        expect(Set(panelActions.map(\.title)) == ["刷新", "解绑旧 Magpie", "同步镜像", "返回"],
                "Agent management actions use adaptive foregrounds")
         appearance.performAsCurrentDrawingAppearance {
             let sheet = luminance(name == .aqua ? .white : Theme.hex(0x181819))
@@ -162,7 +161,7 @@ func runLiquidGlassTests() throws {
         expect(panelGlass.allSatisfy { glass in uiDescendants(glass).compactMap { $0 as? GlassSurface }.count == 1 },
                "Agent management keeps a single glass layer per control")
         let rows = panelViews.compactMap { $0 as? GlassPlate }
-        expect(rows.count == 6, "Agent management gives all rows their own plate")
+        expect(rows.count == 5, "Agent management gives all rows their own plate")
         if name == .aqua {
             appearance.performAsCurrentDrawingAppearance {
                 for row in rows {

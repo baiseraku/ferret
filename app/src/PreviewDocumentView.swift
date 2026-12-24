@@ -8,13 +8,17 @@ final class PreviewDocumentView: NSView, PreviewRenderer {
     var detailChanged: (() -> Void)?
     var annotationGeometryChanged: (() -> Void)?
     private var scrollObserver: NSObjectProtocol?
+    private var magnifyObserver: NSObjectProtocol?
     private weak var observedClip: NSClipView?
+    private weak var observedScroll: NSScrollView?
     private var previousBoundsNotifications = false
 
     var view: NSView { self }
     var supportsZoom: Bool { true }
     var pageNumber: Int? { pdf.currentPage.map { document.index(for: $0) + 1 } }
-    var detail: String? { "第 \(pageNumber ?? 1) / \(document.pageCount) 页" }
+    var detail: String? {
+        "第 \(pageNumber ?? 1) / \(document.pageCount) 页 · \(Int((pdf.scaleFactor * 100).rounded()))%"
+    }
 
     init?(url: URL, page: Int?) {
         guard let document = PDFDocument(url: url), document.pageCount > 0 else { return nil }
@@ -24,9 +28,12 @@ final class PreviewDocumentView: NSView, PreviewRenderer {
         pdf.displayMode = .singlePageContinuous
         pdf.displaysPageBreaks = true
         pdf.backgroundColor = .controlBackgroundColor
+        pdf.minScaleFactor = 0.25
+        pdf.maxScaleFactor = 8.0
         pdf.document = document
         pdf.autoScales = true
         pinView(pdf, in: self, horizontal: 0, vertical: 0)
+        configureScrollMagnification()
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
                                                name: .PDFViewPageChanged, object: pdf)
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
@@ -34,6 +41,8 @@ final class PreviewDocumentView: NSView, PreviewRenderer {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func layout() {
         super.layout()
@@ -43,8 +52,59 @@ final class PreviewDocumentView: NSView, PreviewRenderer {
             pdf.go(to: page)
             pageChanged()
         }
+        configureScrollMagnification()
         observeAnnotationScroll()
         annotationGeometryChanged?()
+    }
+
+    private func configureScrollMagnification() {
+        guard let scroll = pdfScrollView else { return }
+        scroll.allowsMagnification = true
+        scroll.minMagnification = pdf.minScaleFactor
+        scroll.maxMagnification = pdf.maxScaleFactor
+        guard observedScroll !== scroll else { return }
+        if let magnifyObserver { NotificationCenter.default.removeObserver(magnifyObserver) }
+        observedScroll = scroll
+        magnifyObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.willStartLiveMagnifyNotification, object: scroll, queue: nil
+        ) { [weak self] _ in
+            self?.pdf.autoScales = false
+        }
+    }
+
+    func magnify(by magnification: CGFloat, at pointInSelf: NSPoint) {
+        let target = min(pdf.maxScaleFactor, max(pdf.minScaleFactor, pdf.scaleFactor * exp(magnification)))
+        pdf.autoScales = false
+        if let scroll = pdfScrollView, let docView = scroll.documentView {
+            scroll.setMagnification(target, centeredAt: docView.convert(pointInSelf, from: self))
+        } else {
+            pdf.scaleFactor = target
+        }
+        pageChanged()
+    }
+
+    func toggleSmartZoom(at pointInSelf: NSPoint) {
+        let fit = max(pdf.minScaleFactor, pdf.scaleFactorForSizeToFit)
+        if pdf.autoScales || abs(pdf.scaleFactor - fit) <= fit * 0.05 {
+            let target = min(pdf.maxScaleFactor, max(1.5, fit * 1.8))
+            pdf.autoScales = false
+            if let scroll = pdfScrollView, let docView = scroll.documentView {
+                scroll.setMagnification(target, centeredAt: docView.convert(pointInSelf, from: self))
+            } else {
+                pdf.scaleFactor = target
+            }
+        } else {
+            pdf.autoScales = true
+        }
+        pageChanged()
+    }
+
+    override func magnify(with event: NSEvent) {
+        magnify(by: event.magnification, at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        toggleSmartZoom(at: convert(event.locationInWindow, from: nil))
     }
 
     @objc private func pageChanged() {
@@ -93,6 +153,7 @@ final class PreviewDocumentView: NSView, PreviewRenderer {
 
     deinit {
         if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        if let magnifyObserver { NotificationCenter.default.removeObserver(magnifyObserver) }
         NotificationCenter.default.removeObserver(self)
     }
 }

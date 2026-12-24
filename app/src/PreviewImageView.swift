@@ -38,10 +38,14 @@ final class PreviewImageView: NSView, PreviewRenderer {
     required init?(coder: NSCoder) { fatalError() }
 
     private var actualScale: CGFloat { 1 / (window?.backingScaleFactor ?? 1) }
-    private var scale: CGFloat {
-        let fit = min((bounds.width - 40) / pixels.width, (bounds.height - 40) / pixels.height)
-        return manualScale ?? max(0.001, min(actualScale, fit))
+    private var fitScale: CGFloat {
+        let width = max(1, bounds.width - 40)
+        let height = max(1, bounds.height - 40)
+        let fit = min(width / pixels.width, height / pixels.height)
+        return max(0.001, min(actualScale, fit))
     }
+    var zoomRatio: CGFloat { scale / actualScale }
+    private var scale: CGFloat { manualScale ?? fitScale }
 
     var imageRect: NSRect {
         let size = NSSize(width: pixels.width * scale, height: pixels.height * scale)
@@ -53,6 +57,10 @@ final class PreviewImageView: NSView, PreviewRenderer {
 
     override func layout() {
         super.layout()
+        applyTransformUpdate()
+    }
+
+    private func applyTransformUpdate() {
         clampOffset()
         needsDisplay = true
         detailChanged?()
@@ -75,10 +83,9 @@ final class PreviewImageView: NSView, PreviewRenderer {
         switch action {
         case .out: rescale(by: 1 / 1.25, around: NSPoint(x: bounds.midX, y: bounds.midY))
         case .zoomIn: rescale(by: 1.25, around: NSPoint(x: bounds.midX, y: bounds.midY))
-        case .fit: manualScale = nil; offset = .zero
-        case .actual: manualScale = actualScale; offset = .zero
+        case .fit: manualScale = nil; offset = .zero; applyTransformUpdate()
+        case .actual: manualScale = actualScale; offset = .zero; applyTransformUpdate()
         }
-        needsLayout = true
     }
 
     private func rescale(by factor: CGFloat, around point: NSPoint) {
@@ -89,7 +96,7 @@ final class PreviewImageView: NSView, PreviewRenderer {
         offset.x = pivot.x + (offset.x - pivot.x) * next / ratio
         offset.y = pivot.y + (offset.y - pivot.y) * next / ratio
         manualScale = next
-        needsLayout = true
+        applyTransformUpdate()
     }
 
     private func clampOffset() {
@@ -99,8 +106,26 @@ final class PreviewImageView: NSView, PreviewRenderer {
         offset.y = max(-y, min(y, offset.y))
     }
 
+    func magnify(by magnification: CGFloat, around point: NSPoint) {
+        rescale(by: exp(magnification), around: point)
+    }
+
+    func toggleSmartZoom(around point: NSPoint) {
+        let fit = fitScale
+        if manualScale == nil || abs(scale - fit) <= fit * 0.02 {
+            let target = min(16 * actualScale, max(actualScale, fit * 2))
+            rescale(by: target / scale, around: point)
+        } else {
+            zoom(.fit)
+        }
+    }
+
     override func magnify(with event: NSEvent) {
-        rescale(by: 1 + event.magnification, around: convert(event.locationInWindow, from: nil))
+        magnify(by: event.magnification, around: convert(event.locationInWindow, from: nil))
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        toggleSmartZoom(around: convert(event.locationInWindow, from: nil))
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -108,12 +133,14 @@ final class PreviewImageView: NSView, PreviewRenderer {
         rescale(by: exp(event.scrollingDeltaY / divisor), around: convert(event.locationInWindow, from: nil))
     }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func mouseDown(with event: NSEvent) {}
 
     override func mouseDragged(with event: NSEvent) {
         offset.x += event.deltaX
         offset.y -= event.deltaY
-        needsLayout = true
+        applyTransformUpdate()
         NSCursor.closedHand.set()
     }
 

@@ -17,6 +17,7 @@ from preview_mcp.resolver import refresh_command
 from . import binding, mirror_docs, mirror_fs, remote_ops
 from .agents import cli as agent_cli
 from .agents.config_io import AgentError
+from .ssh_gate import CooldownError
 from .agents.manager import Manager
 
 
@@ -33,8 +34,12 @@ def create_mirror(mirror_root, server_name, host, remote_path, sandbox="workspac
     root.mkdir(parents=True, exist_ok=True)
     with binding.directory_lock(root):
         mirror = binding.mirror_dir_for(root, server_name, host, remote_path)
-        if mirror.exists():
+        reused = mirror.exists()
+        if reused:
             workspace = binding.load_binding(mirror)
+            if workspace.sandbox != sandbox:
+                raise AgentError("SANDBOX_CONFLICT",
+                                 f"现有镜像权限为 {workspace.sandbox}，与请求的 {sandbox} 不符。已保留原镜像。")
         else:
             workspace = binding.Binding(mirror, binding.mirror_id(host, remote_path), mirror.name,
                                         server_name, host, remote_path, sandbox, binding.utc_now())
@@ -44,7 +49,7 @@ def create_mirror(mirror_root, server_name, host, remote_path, sandbox="workspac
             except BaseException:
                 shutil.rmtree(mirror)
                 raise
-    result = workspace.info()
+    result = dict(workspace.info(), reused=reused)
     result.update(refresh_mirror(workspace, config_path))
     return result
 
@@ -52,7 +57,7 @@ def create_mirror(mirror_root, server_name, host, remote_path, sandbox="workspac
 def _agent_lifecycle(operation, mirror, config_path, **options):
     try:
         return operation(mirror, config_path=config_path, **options)
-    except AgentError as error:
+    except (AgentError, CooldownError) as error:
         return {"ok": False, "error": {"code": error.code, "message": str(error)}}
     except (OSError, ValueError):
         return {"ok": False, "error": {
@@ -172,7 +177,7 @@ def main(argv=None):
         options = vars(parser().parse_args(argv))
         action = options.pop("action")
         result = action(**options)
-    except AgentError as error:
+    except (AgentError, CooldownError) as error:
         print(json.dumps({"ok": False, "error": {"code": error.code, "message": str(error)}}, ensure_ascii=True))
         return 1
     except (OSError, ValueError, subprocess.SubprocessError) as error:

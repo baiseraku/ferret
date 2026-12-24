@@ -330,8 +330,13 @@ def cache_push(workspace, paths, force=False):
         inventory = remote_ops.stat_many(workspace, requested) if requested else {}
         plan = _plan(workspace, inventory, index, "push", result, force)
         for relative, local, remote, hash_changed in plan:
-            info, uploaded, digest, consistent = _upload_file(
-                workspace, relative, local, remote, force, hash_changed)
+            try:
+                info, uploaded, digest, consistent = _upload_file(
+                    workspace, relative, local, remote, force, hash_changed)
+            except (mirror_docs.MarkerError, UnicodeDecodeError):
+                result["conflicts"].append({"path": relative, "reason": "invalid-instruction-document",
+                                            "message": "请检查 UTF-8 编码和 Ferret 标记是否成对，未上传此文件"})
+                continue
             result["pushed" if uploaded else "skipped"].append(relative)
             if consistent:
                 _record(workspace, control, index, relative, info, sha256=digest)

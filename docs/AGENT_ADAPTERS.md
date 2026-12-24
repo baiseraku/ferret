@@ -271,11 +271,11 @@ class ExampleAdapter(AgentAdapter):
 
 注册后，`agent-status`、`agent-apply`、Hook 分发与 `quota read` 都通过同一条记录发现新 Agent。用隔离的 HOME 验证项目、全局、信任、冲突和重试，再用 v2 固件验证 Swift 卡片与滚动裁切。 [端到端测试](../app/tests/test_unified_agent.py)
 
-构建脚本将 `remote_mcp/`、`preview_mcp/`、`quota/` 和 `remote_plugin/` 作为同级目录打包到 `Ferret.app/Contents/Resources/`，并把本页复制到 `Resources/docs/`。脚本通过相邻资源目录导入，支持直接运行和包内模块导入。
+构建脚本将 `codex_mcp/`、`remote_mcp/`、`preview_mcp/`、`quota/` 和 `remote_plugin/` 作为同级目录打包到 `Ferret.app/Contents/Resources/`，并把本页复制到 `Resources/docs/`。脚本通过相邻资源目录导入，支持直接运行和包内模块导入。
 
 ## 文件写入与旧 Magpie 解绑
 
-- 允许修改的身份为 `ferret-remote`、`ferret-preview`、`ferret-remote-guard` 及可证实归属的展开条目。用 ID、登记的命令及参数、受管来源或已知旧记录核对归属。同名异内容返回 `CONFLICT`。数组只删匹配成员。分组含用户成员时保留分组。
+- 允许修改的身份为 `ferret-helpers`（仅 Codex 全局）、`ferret-remote`、`ferret-preview`、`ferret-remote-guard` 及可证实归属的展开条目。用 ID、登记的命令及参数、受管来源或已知旧记录核对归属。同名异内容返回 `CONFLICT`。数组只删匹配成员。分组含用户成员时保留分组。
 - 集成管理只打开白名单配置和 Ferret 绑定。凭据仅供各自的额度采集器读取。迁移、备份和日志使用非敏感数据。路径与错误输出不得带配置原文、认证头或环境值。
 - 路径从受信根逐段检查，拒绝任一符号链接、非普通目标文件和越界路径。用目录描述符及 `O_NOFOLLOW` 读取与复核。新建目录同样受检。最终写入以已验证的父目录描述符定位。
 - 锁内重新读取文件。校验归属和原始版本，再生成最小改动。TOML 和 YAML 要保留注释、键和值，YAML 标签按原文保留且不求值。JSON 保留全部非 Ferret 节点。格式无法安全编辑时返回错误。
@@ -287,3 +287,5 @@ class ExampleAdapter(AgentAdapter):
 2. 移除已确认归属的旧服务器、插件与 Hook 引用。旧插件材料留在库目录，失去引用后不再应用。保留其他服务器、Hook、Skills、项目与设置。
 3. 对照原生配置，清理已确认的全局及项目投影。Codex 内联 TOML 可移除已确认归属的旧 Guard，用户 Hook 和注释保留。未登记、已删除或绑定失效的项目仅清理库引用，返回 `LEGACY_LIBRARY_ONLY`，不访问该项目的配置路径。未知归属的投影报告冲突。启用集成时只拦截关联到该 Agent 的旧注册。
 4. 重新扫描旧注册。通过 CLI 显式触发清理，或在 Agent 管理面板确认后执行。完成后日常管理使用原生适配器。
+
+桌面子代理仅由「Agent 协作」切换，MCP 和技能仅安装到 Codex 配置目录。切换时清理已确认归属的旧 Antigravity 子代理登记。

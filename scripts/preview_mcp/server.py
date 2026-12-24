@@ -42,7 +42,8 @@ ITEM = object_schema({
     "source": {"type": "string", "enum": ["auto", "local", "cache", "remote"], "default": "auto"},
     "workspace": {"type": "string", "minLength": 1, "description": "Mirror path or Ferret workspace ID"},
     "title": {"type": "string"},
-    "caption": {"type": "string", "description": "Context about this file shown in the preview"},
+    "caption": {"type": "string",
+                "description": "Figure caption or explanation shown in the collapsible floating Liquid Glass bar at the bottom of the preview"},
     "page": {"type": "integer", "minimum": 1, "description": "Initial PDF page, 1-based"},
     "refresh": {"type": "boolean", "default": False, "description": "Replace the cache with the latest remote copy"},
 }, ("path",))

@@ -8,6 +8,7 @@ extension AppDelegate {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "显示窗口", action: #selector(onShowWindow), keyEquivalent: "0")
         appMenu.addItem(withTitle: "打开文件预览", action: #selector(onShowPreview), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Codex 账号切换…", action: #selector(onOpenCodexSwitch), keyEquivalent: "")
         let dockItem = NSMenuItem(title: "随窗口隐藏 Dock 图标", action: #selector(onToggleDockVisibility), keyEquivalent: "")
         dockItem.state = hideDockWhenWindowHidden ? .on : .off
         appMenu.addItem(dockItem)
@@ -59,6 +60,41 @@ extension AppDelegate {
         previewPanel.present(focus: true)
     }
 
+    @objc func onOpenCodexSwitch() {
+        statusBar?.closePopover()
+        codexAlertPanel.toggle(relativeTo: statusBar?.statusButton)
+    }
+
+    @objc func onOpenCodexSwitchFromSidebar(_ sender: NSButton) {
+        statusBar?.closePopover()
+        codexAlertPanel.toggle(relativeTo: sender)
+    }
+
+    func wireCodexSwitch() {
+        let notifier = CodexParentNotifier(client: codexSwitchClient)
+        codexCoordinator.desktop = CodexDesktopRestart()
+        codexCoordinator.parentNotifier = notifier
+        codexMonitor.onFreshLowAlerts = { [weak self, weak notifier] reply, alerts in
+            guard let self, !self.isSleeping else { return }
+            notifier?.handleLowQuota(reply: reply, alerts: alerts)
+        }
+        codexCoordinator.onSwitchCycleFinished = { [weak notifier] completion in
+            notifier?.handleSwitchCompleted(completion)
+        }
+        codexCoordinator.onSwitched = { [weak self] in
+            self?.codexMonitor.notifySwitched()
+            self?.startQuotaRefresh()
+        }
+        codexMonitor.onLowQuotaAlert = { [weak self] _, alerts in
+            guard let self, !self.isSleeping else { return false }
+            if self.statusBar?.isMenuOpen == true { return false }
+            self.statusBar?.closePopover()
+            return self.codexAlertPanel.show(relativeTo: self.statusBar?.statusButton, expanded: false, alerts: alerts)
+        }
+        codexMonitor.onQuotaUpdate = { [weak self] in self?.codexCoordinator.cacheAccounts($0) }
+        codexMonitor.start()
+    }
+
     @objc func onToggleDockVisibility() {
         hideDockWhenWindowHidden.toggle()
         syncDockOptionUI()
@@ -77,11 +113,39 @@ extension AppDelegate {
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
+    // Manual refresh and account changes start a new minute, so a timer
+    // about to fire cannot immediately repeat the same collection.
+    func startQuotaRefresh() {
+        stopQuotaRefresh()
+        guard !isSleeping else { return }
+        quotaClient.refresh(force: true)
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            self?.quotaClient.refresh(force: true)
+        }
+        quotaRefreshTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func stopQuotaRefresh() {
+        quotaRefreshTimer?.invalidate()
+        quotaRefreshTimer = nil
+    }
+
     func buildStatusBar() {
-        let bar = StatusBarController(quotaClient: quotaClient)
+        let bar = StatusBarController(quotaClient: quotaClient, coordinator: codexCoordinator)
         bar.hideDockWhenWindowHidden = hideDockWhenWindowHidden
         bar.onShowWindow = { [weak self] in self?.onShowWindow() }
         bar.onShowPreview = { [weak self] in self?.onShowPreview() }
+        bar.onOpenCodexSwitch = { [weak self] refresh in
+            guard let self else { return }
+            self.statusBar?.closePopover()
+            self.codexAlertPanel.show(relativeTo: self.statusBar?.statusButton, expanded: true,
+                                      alerts: [], refresh: refresh)
+        }
+        bar.onWillOpenPopover = { [weak self] in
+            guard let self, !self.codexCoordinator.busy else { return }
+            self.codexAlertPanel.close()
+        }
         bar.onToggleDock = { [weak self] in self?.onToggleDockVisibility() }
         bar.onRefreshProxy = { [weak self] in self?.onRefreshProxy() }
         bar.onOpenRefresh = { [weak self] in
@@ -94,7 +158,7 @@ extension AppDelegate {
             guard let self else { return }
             self.refreshSSHStatus()
             self.refreshProxy()
-            self.quotaClient.refresh(force: true)
+            self.startQuotaRefresh()
         }
         statusBar = bar
         updateStatusBar()
@@ -122,6 +186,7 @@ extension AppDelegate {
         updateDockVisibility()
         updateProxyTimer()
         statusBar?.closePopover()
+        codexAlertPanel.close(animated: false)
     }
 
     func applicationDidUnhide(_ notification: Notification) {
@@ -136,6 +201,7 @@ extension AppDelegate {
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
+        codexAlertPanel.close(animated: false)
         updateDockVisibility()
         updateProxyTimer()
     }
@@ -147,6 +213,7 @@ extension AppDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        codexAlertPanel.close(animated: false)
         sender.orderOut(nil)
         updateDockVisibility()
         updateProxyTimer()
@@ -154,33 +221,45 @@ extension AppDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        management.listener.stop()
         previewIPC.stop()
         annotationStore.cleanup()
         statusBar?.setSleeping(true)
         proxyTimer?.invalidate()
         proxyTimer = nil
+        stopQuotaRefresh()
         quotaClient.cancel()
+        codexCoordinator.deferred.stop()
+        codexMonitor.stop()
+        codexAlertPanel.close()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     @objc func onSystemSleep() {
         isSleeping = true
+        stopQuotaRefresh()
         statusBar?.setSleeping(true)
         proxyVersion += 1
         proxyPending = false
         proxyTimer?.invalidate()
         proxyTimer = nil
         statusBar?.closePopover()
+        codexCoordinator.deferred.setSleeping(true)
+        codexMonitor.setSleeping(true)
+        codexAlertPanel.close()
         updateStatusBar()
     }
 
     @objc func onSystemWake() {
         isSleeping = false
+        startQuotaRefresh()
         statusBar?.setSleeping(false)
         proxyVersion += 1
         updateProxyTimer()
         refreshProxy()
         refreshSSHStatus()
+        codexCoordinator.deferred.setSleeping(false)
+        codexMonitor.setSleeping(false)
         updateStatusBar()
     }
 }

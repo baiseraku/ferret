@@ -50,6 +50,7 @@ extension PreviewPanelController {
             window?.makeKey()
         }
         content.setAnnotationMode(true)
+        content.feedback("")
         edit.overlay.onChange = { [weak self] in self?.updateAnnotationControls() }
         updateAnnotationControls()
 
@@ -93,6 +94,7 @@ extension PreviewPanelController {
         overlay.pageAt = { [weak overlay] point in overlay?.contentRectForPage(0).contains(point) == true ? 0 : nil }
         overlay.onScroll = { [weak image] in image?.scrollWheel(with: $0) }
         overlay.onMagnify = { [weak image] in image?.magnify(with: $0) }
+        overlay.onSmartMagnify = { [weak image] in image?.smartMagnify(with: $0) }
         image.annotationGeometryChanged = { [weak overlay] in overlay?.geometryChanged() }
         pinView(overlay, in: image, horizontal: 0, vertical: 0)
         window?.makeFirstResponder(overlay)
@@ -113,9 +115,12 @@ extension PreviewPanelController {
         }
         overlay.onScroll = { [weak document] in document?.pdfScrollView?.scrollWheel(with: $0) }
         overlay.onMagnify = { [weak document] event in
-            guard let pdf = document?.pdf else { return }
-            pdf.autoScales = false
-            pdf.scaleFactor = min(pdf.maxScaleFactor, max(pdf.minScaleFactor, pdf.scaleFactor * (1 + event.magnification)))
+            guard let document else { return }
+            document.magnify(by: event.magnification, at: document.convert(event.locationInWindow, from: nil))
+        }
+        overlay.onSmartMagnify = { [weak document] event in
+            guard let document else { return }
+            document.toggleSmartZoom(at: document.convert(event.locationInWindow, from: nil))
         }
         pinView(overlay, in: document, horizontal: 0, vertical: 0)
         document.annotationGeometryChanged = { [weak overlay] in overlay?.geometryChanged() }
@@ -126,17 +131,8 @@ extension PreviewPanelController {
     private func updateAnnotationControls() {
         guard let edit = annotationEdit else { return }
         let overlay = edit.overlay
-        content.annotationToolbar.render(overlay.draft, pendingText: overlay.hasPendingText)
-        if edit.source == nil {
-            content.feedback("正在准备标注底图…")
-        } else if edit.source?.isPDF == true {
-            let pages = overlay.draft.annotatedPages
-            let detail = pages.map { String($0 + 1) }.joined(separator: "、")
-            let suffix = pages.isEmpty ? "" : "（第 \(detail) 页）"
-            content.feedback("标注模式 · 已标注 \(pages.count) 页\(suffix)")
-        } else {
-            content.feedback("标注模式")
-        }
+        content.annotationToolbar.render(overlay.draft, pendingText: overlay.hasPendingText,
+                                         ready: edit.source != nil, isPDF: edit.source?.isPDF == true)
     }
 
     func performAnnotationAction(_ action: PreviewAnnotationToolbar.Action) {

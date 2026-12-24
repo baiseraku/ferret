@@ -3,11 +3,13 @@
 from pathlib import Path
 
 from .base import AgentAdapter, HOOK, MCP
+from .config_io import AgentError
 from .formats.json_config import JsonEntry
 from .hook_protocol import AntigravityHookProtocol
 from .quota_component import QuotaComponent
 from .native_components import HookComponent, MCPComponent
 from .preview_component import PreviewComponent
+from .manage_component import ManageComponent
 
 
 class AntigravityAdapter(AgentAdapter):
@@ -18,6 +20,7 @@ class AntigravityAdapter(AgentAdapter):
 
     def mount_components(self):
         self.attach("preview", PreviewComponent(self, self._mcp_target))
+        self.attach("manage", ManageComponent(self, self._mcp_target))
         self.attach("mcp", MCPComponent(self, self._mcp_target, prepare=self._clear_legacy_mcp))
         self.attach("hooks", HookComponent(self, self._hook_target, protocol=AntigravityHookProtocol(),
                                            prepare=self._clear_legacy_hooks))

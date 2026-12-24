@@ -57,7 +57,7 @@ extension AppDelegate {
         sidebar.addSubview(serverScroll)
         serverScroll.body.addSubview(serverListStack)
 
-        // 底部状态卡：网络代理遥测 + 「添加服务器」+ 图标化的刷新与设置。
+        // 网络代理状态卡包含添加服务器、刷新和代理设置。
         let proxyCard = AdaptiveView()
         proxyCard.radius = 10
         proxyCard.fillColor = Theme.raisedBG
@@ -102,9 +102,43 @@ extension AppDelegate {
         proxyStack.translatesAutoresizingMaskIntoConstraints = false
         proxyCard.addSubview(proxyStack)
 
+        // 账号切换与全局设置相邻，服务器操作保留在列表下方。
+        let codexButton = makeTintButton("Codex 账号切换", symbol: "person.2.fill",
+                                         target: self, action: #selector(onOpenCodexSwitchFromSidebar(_:)),
+                                         height: 32, flexibleWidth: true)
+        codexButton.toolTip = "查看 Codex 账号额度、登录新账号并切换恢复对话"
+        codexButton.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(codexButton)
+
         let main = NSView()
         main.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(main)
+        workspacePage = main
+        let settings = AgentManagementView()
+        settings.translatesAutoresizingMaskIntoConstraints = false
+        settings.isHidden = true
+        content.addSubview(settings)
+        mcpSettings = settings
+        let helpers = HelperDashboard()
+        helpers.onModeChanged = { [weak self] in
+            self?.codexCoordinator.modeChanged()
+            self?.syncQuotaBridge()
+        }
+        helpers.isHidden = true
+        helpers.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(helpers)
+        helperPage = helpers
+        let collaboration = makeTintButton("Agent 协作", symbol: "point.3.connected.trianglepath.dotted",
+                                           target: self, action: #selector(openHelpers), height: 32, flexibleWidth: true)
+        collaboration.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(collaboration)
+        helperButton = collaboration
+        let gear = makeTintButton("设置", symbol: "gearshape", target: self,
+                                  action: #selector(onOpenAgentManagement), height: 32, flexibleWidth: true)
+        gear.toolTip = "设置 · Agent 集成、技能库与余额弹窗"
+        gear.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(gear)
+        settingsButton = gear
 
         headerName.font = .systemFont(ofSize: 20, weight: .semibold)
         headerName.lineBreakMode = .byTruncatingTail
@@ -195,15 +229,32 @@ extension AppDelegate {
             serverScroll.topAnchor.constraint(equalTo: sectionLabel.bottomAnchor, constant: 6),
             serverScroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
             serverScroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            serverScroll.bottomAnchor.constraint(equalTo: proxyCard.topAnchor, constant: -10),
+            serverScroll.bottomAnchor.constraint(equalTo: proxyCard.topAnchor, constant: -8),
+            gear.leadingAnchor.constraint(equalTo: codexButton.leadingAnchor),
+            gear.trailingAnchor.constraint(equalTo: codexButton.trailingAnchor),
+            gear.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -8),
+            settings.leadingAnchor.constraint(equalTo: main.leadingAnchor),
+            settings.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -6),
+            settings.topAnchor.constraint(equalTo: main.topAnchor, constant: 20),
+            settings.bottomAnchor.constraint(equalTo: main.bottomAnchor),
             serverListStack.topAnchor.constraint(equalTo: serverScroll.body.topAnchor),
             serverListStack.leadingAnchor.constraint(equalTo: serverScroll.body.leadingAnchor, constant: 10),
             serverListStack.trailingAnchor.constraint(equalTo: serverScroll.body.trailingAnchor, constant: -10),
             serverListStack.bottomAnchor.constraint(lessThanOrEqualTo: serverScroll.body.bottomAnchor),
 
+            codexButton.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 8),
+            codexButton.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -8),
+            codexButton.bottomAnchor.constraint(equalTo: gear.topAnchor, constant: -8),
             proxyCard.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 8),
             proxyCard.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -8),
-            proxyCard.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -8),
+            proxyCard.bottomAnchor.constraint(equalTo: collaboration.topAnchor, constant: -8),
+            collaboration.bottomAnchor.constraint(equalTo: codexButton.topAnchor, constant: -8),
+            collaboration.leadingAnchor.constraint(equalTo: codexButton.leadingAnchor),
+            collaboration.trailingAnchor.constraint(equalTo: codexButton.trailingAnchor),
+            helpers.leadingAnchor.constraint(equalTo: settings.leadingAnchor),
+            helpers.trailingAnchor.constraint(equalTo: settings.trailingAnchor),
+            helpers.topAnchor.constraint(equalTo: settings.topAnchor),
+            helpers.bottomAnchor.constraint(equalTo: settings.bottomAnchor),
             proxyStack.leadingAnchor.constraint(equalTo: proxyCard.leadingAnchor, constant: 10),
             proxyStack.trailingAnchor.constraint(equalTo: proxyCard.trailingAnchor, constant: -10),
             proxyStack.topAnchor.constraint(equalTo: proxyCard.topAnchor, constant: 10),

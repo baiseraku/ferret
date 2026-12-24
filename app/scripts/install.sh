@@ -35,9 +35,23 @@ required_files=(
   "${STAGE}/Contents/Resources/AppIcon.icns"
   "${STAGE}/Contents/Resources/remote_plugin/.claude-plugin/plugin.json"
   "${STAGE}/Contents/Resources/quota/cli.py"
+  "${STAGE}/Contents/Resources/codex_switch/agent_launcher.py"
+  "${STAGE}/Contents/Resources/codex_switch/helper_checks.py"
+  "${STAGE}/Contents/Resources/skills/herdr-helper/scripts/launch.py"
+  "${STAGE}/Contents/Resources/skills/herdr-helper/SKILL.md"
+  "${STAGE}/Contents/Resources/skills/ferret-manage/SKILL.md"
+  "${STAGE}/Contents/Resources/skills/ferret-remote/SKILL.md"
+  "${STAGE}/Contents/Resources/skills/ferret-helpers/SKILL.md"
+  "${STAGE}/Contents/Resources/skills/ferret-preview/SKILL.md"
+  "${STAGE}/Contents/Resources/codex_mcp/dashboard.py"
+  "${STAGE}/Contents/Resources/codex_mcp/peer_links.py"
+  "${STAGE}/Contents/Resources/codex_switch/helper_options.py"
+  "${STAGE}/Contents/Resources/remote_mcp/server.py"
+  "${STAGE}/Contents/Resources/preview_mcp/server.py"
+  "${STAGE}/Contents/Resources/manage_mcp/server.py"
 )
 for required_path in "${required_files[@]}"; do
-  [ -f "${required_path}" ] || { echo "安装包缺少必选文件: ${required_path}" >&2; exit 1; }
+  [ -s "${required_path}" ] || { echo "安装包缺少必选文件: ${required_path}" >&2; exit 1; }
 done
 [ -d "${STAGE}/Contents/Resources/remote_mcp" ] || { echo "安装包缺少必选目录: ${STAGE}/Contents/Resources/remote_mcp" >&2; exit 1; }
 /usr/bin/codesign --force --deep --sign - "${STAGE}" >/dev/null 2>&1

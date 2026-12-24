@@ -29,6 +29,8 @@ final class PreviewQuickLookView: NSView, PreviewRenderer {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
     func annotationSnapshot(_ completion: @escaping (CGImage?) -> Void) {
         let edge = PreviewAnnotationExporter.maxEdge
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: edge, height: edge),
@@ -74,6 +76,8 @@ final class PreviewFileCard: NSView, PreviewRenderer {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     @objc private func openFile() {
         if let item { NSWorkspace.shared.open(item.url) }

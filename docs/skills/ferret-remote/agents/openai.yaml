@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ferret 远端工作区"
+  short_description: "在 Ferret 镜像内核对绑定、操作远端文件、执行任务与同步缓存"
+  default_prompt: "使用 $ferret-remote 核对当前镜像绑定和远端目录。"
