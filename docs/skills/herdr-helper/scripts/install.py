@@ -1,19 +1,39 @@
-"""Install the local Herdr launch entries and keep a backup of changed configuration."""
+"""Install local Herdr launch entries pointing to Herdr Studio's runtime launcher."""
 import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import uuid
 
 SKILL = Path(__file__).resolve().parents[1]
-LAUNCHER = Path("/Applications/Ferret.app/Contents/Resources/codex_switch/agent_launcher.py")
+RESOURCES = Path("/Applications/Ferret.app/Contents/Resources")
 PROGRAMS = {"codex": "codex", "antigravity": "agy", "mcode": "mcode"}
 
 
-def install(home, launcher=LAUNCHER):
+def default_launcher(home):
+    override = os.environ.get("HERDR_STUDIO_RUNTIME_CTL")
+    if override:
+        candidate = Path(override).expanduser().with_name("agent_launcher.py")
+        if candidate.is_file():
+            return candidate
+    if str(RESOURCES) not in sys.path and RESOURCES.is_dir():
+        sys.path.insert(0, str(RESOURCES))
+    try:
+        from codex_switch import studio_client
+        found = studio_client.launcher_path()
+        if found and found.is_file():
+            return found
+    except Exception:
+        pass
+    return home / ".config/herdr-app/mods/studio/runtime/agent_launcher.py"
+
+
+def install(home, launcher=None):
+    launcher = Path(launcher) if launcher is not None else default_launcher(home)
     if not launcher.is_file():
-        raise ValueError("请先安装包含 agent_launcher.py 的 Ferret")
+        raise ValueError("请先安装包含 runtime/agent_launcher.py 的 Herdr Studio")
     config = home / ".config"
     menu = config / "herdr-app/programs.json"
     templates = config / "herdr-core/templates"
@@ -24,9 +44,10 @@ def install(home, launcher=LAUNCHER):
     for key, agent in PROGRAMS.items():
         command = ["/usr/bin/python3", "-I", "-B", str(launcher), agent]
         source = SKILL / "templates" / (agent + ".md")
-        if "command: " + " ".join(command + ["--herdr-template"]) not in source.read_text().splitlines():
-            raise ValueError(f"{agent} 模板与 Ferret 启动器不一致")
-        files[templates / source.name] = source.read_bytes()
+        rendered = source.read_text().replace("{LAUNCHER}", str(launcher))
+        if "command: " + " ".join(command + ["--herdr-template"]) not in rendered.splitlines():
+            raise ValueError(f"{agent} 模板与 Studio 启动器不一致")
+        files[templates / source.name] = rendered.encode("utf-8")
         programs.setdefault(key, {})["run"] = command
     files[menu] = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
     changed = {}

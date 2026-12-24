@@ -43,7 +43,7 @@ mkdir -p "$t3_bin"
 for agent in codex agy claude mcode; do
   /usr/bin/install -m 755 "$ROOT/../scripts/codex_switch/t3_entry.sh" "$t3_bin/$agent"
 done
-for module in __init__ mode t3_idle t3code vault quota_probe sessions notify launcher agent_launcher agent_history agent_supervisor mcode_session dormancy helper_options helper_checks session_hook login_flow cli; do
+for module in __init__ mode t3_idle t3code vault quota_probe studio_client sessions notify helper_options helper_checks login_flow cli; do
   [ -f "${STAGE}/Contents/Resources/codex_switch/${module}.py" ] || { echo "codex_switch/${module}.py 未打包" >&2; exit 1; }
 done
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \
@@ -84,18 +84,17 @@ import codex_mcp.herdr_ids
 import codex_switch.cli
 import codex_switch.vault
 import codex_switch.quota_probe
+import codex_switch.studio_client
 import codex_switch.sessions
 import codex_switch.notify
-import codex_switch.launcher
-import codex_switch.agent_launcher
 import codex_switch.helper_checks
-import codex_switch.session_hook
 import codex_switch.login_flow
 import preview_mcp.server
 import manage_mcp.server
 import remote_mcp.agents.preview_component
 import remote_mcp.agents.legacy_magpie
 import remote_mcp.workspace_cli
+import remote_mcp.mirror_bridge
 import remote_plugin.hooks.hook_guard
 from remote_mcp.agents.registry import hook_protocols
 

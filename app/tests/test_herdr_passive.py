@@ -60,10 +60,6 @@ class PassiveTests(unittest.TestCase):
             for kind in ["switched", "low_quota"]:
                 reply = self.cli("notify-parents", "--kind", kind, "--targets", "t1")
                 self.assertEqual(reply["results"], [])
-        self.registry.write_text(json.dumps({"a": dict(instanceId="a", launcherPid=os.getpid(),
-                                                        state="running", childPid=os.getpid())}))
-        self.registry.chmod(0o600)
-        self.assertFalse(self.cli("list")["hcAvailable"])
 
     def test_mode_stop_and_hide(self):
         dashboard = Path(sessions.__file__).parents[1] / "codex_mcp/dashboard.py"

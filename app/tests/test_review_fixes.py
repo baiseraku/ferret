@@ -77,13 +77,3 @@ class LocalReview(Fixture):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)["errorCode"], "invalid_request")
         self.assertEqual(result.stderr, b"")
-
-    def test_dead_session_cleanup_preserves_new_generation(self):
-        sessions.register_session("fixture", None, launcher_pid=98765, child_pid=0, state="paused")
-        old = sessions.lookup("fixture")
-        sessions.register_session("fixture", None, launcher_pid=98766, child_pid=0, state="paused")
-        sessions.unregister_session("fixture", expected=old)
-        self.assertEqual(sessions.lookup("fixture")["launcherPid"], 98766)
-        with patch.object(sessions.os, "kill", side_effect=ProcessLookupError()):
-            sessions.discover_sessions(lambda _: [])
-        self.assertFalse(sessions.lookup("fixture"))

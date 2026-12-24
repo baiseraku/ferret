@@ -187,7 +187,7 @@ class HerdrBoards(unittest.TestCase):
 
         with patch.object(herdr, "_rpc", return_value=dict(terminals=rows)) as rpc, \
                 patch.object(herdr_board, "registrations", return_value=records), \
-                patch.object(herdr_board.agent_launcher, "not_exited", return_value=True):
+                patch.object(herdr_board, "not_exited", return_value=True):
             act(1, "分工")
             act(2, "已查")
             self.assertEqual([n["sender"] for n in act(3)["notes"]], ["supervisor", "t2@2"])

@@ -37,7 +37,17 @@ def stop_core():
     return "unconfirmed"
 
 
-def member(row):
+def _needs_studio_check(row):
+    fg = row.get("foreground") or {}
+    status = row.get("status") or {}
+    program = Path(fg.get("name") or "").name.lower()
+    if program in ("python", "python3") and status.get("app") in ("codex", "agy", "antigravity", "mcode"):
+        return True
+    program = re.sub(r"-[0-9]+(?:[.][0-9]+)+$", "", program)
+    return program in ("python", "python3", "node", "bun", "deno") and not status.get("app")
+
+
+def member(row, instances=None):
     fg = row.get("foreground") or {}
     status = row.get("status") or {}
     # A terminal may fall back to its shell after an agent exits. A name or
@@ -46,27 +56,29 @@ def member(row):
     if program in ("sh", "bash", "zsh", "fish", "nu", "ssh", "sshd", "login", "sudo"):
         return None
     if program in ("python", "python3") and status.get("app") in ("codex", "agy", "antigravity", "mcode"):
-        from codex_switch.dormancy import match, records
-        from codex_switch.sessions import sleeping
-        try:
-            entry = match(row, records())
-            if entry and sleeping(entry):
-                return None
-        except (OSError, ValueError, SwitchError, KeyError, TypeError):
+        from codex_switch import studio_client
+        if instances is None:
+            instances = studio_client.list_instances()
+        agent = "agy" if status.get("app") == "antigravity" else status.get("app")
+        check = studio_client.match_instance(instances, agent, row.get("address"), fg.get("pid"))
+        if check.get("verified") and check.get("sleeping"):
             return None
     names = ("agy", "antigravity", "codex", "claude", "opencode", "gemini", "pi",
              "mcode", "dsh", "minimax", "qoderclicn", "qoder", "qodercn", "glm", "zcode", "qwen", "kimi", "copilot", "cursor-agent")
     program = re.sub(r"-[0-9]+(?:[.][0-9]+)+$", "", program)
     candidates = (program, status.get("app"), row.get("template"))
     if program in ("python", "python3", "node", "bun", "deno") and not status.get("app"):
-        # A generic runtime alone is not a verified recipient. A live launcher
-        # can identify a CLI without granting permission to send to its TTY.
-        from codex_switch.agent_launcher import registered
-        try:
-            agent = next((name for name in ("agy", "mcode", "codex")
-                          if registered(name, row.get("address"), fg.get("pid"))), None)
-        except (OSError, ValueError, SwitchError):
-            return None
+        # A generic runtime alone is not a verified recipient. Studio reports
+        # whether this live launcher manages a CLI without granting TTY send.
+        from codex_switch import studio_client
+        if instances is None:
+            instances = studio_client.list_instances()
+        agent = None
+        for name in ("agy", "mcode", "codex"):
+            check = studio_client.match_instance(instances, name, row.get("address"), fg.get("pid"))
+            if check.get("verified") and not check.get("sleeping"):
+                agent = name
+                break
         if not agent:
             return None
         candidates = (agent,)
@@ -97,24 +109,41 @@ def resume_ids():
         return set()
 
 
+def _load_instances_if_needed(rows):
+    if any(_needs_studio_check(row) for row in rows):
+        from codex_switch import studio_client
+        return studio_client.list_instances()
+    return None
+
+
 def agents_online():
     rows = _rpc("terminal.list", dict(all=False, labels={}), timeout=3)["terminals"]
+    live = [row for row in rows if row["state"] == "live" and re.fullmatch(r"t[0-9a-z]+", row["address"])]
+    instances = _load_instances_if_needed(live)
     agents = {}
-    for row in rows:
-        if row["state"] == "live" and re.fullmatch(r"t[0-9a-z]+", row["address"]):
-            info = member(row)
-            if info:
-                agents[row["address"]] = (row, info)
+    for row in live:
+        info = member(row, instances=instances)
+        if info:
+            agents[row["address"]] = (row, info)
     return agents
 
 
 def enable_keep():
-    agents = agents_online()
+    rows = _rpc("terminal.list", dict(all=False, labels={}), timeout=3)["terminals"]
+    live = [row for row in rows if row["state"] == "live" and re.fullmatch(r"t[0-9a-z]+", row["address"])]
+    instances = _load_instances_if_needed(live)
+    agents = {}
+    for row in live:
+        info = member(row, instances=instances)
+        if info:
+            agents[row["address"]] = (row, info)
     changed = []
     for address, (row, info) in agents.items():
         if not info["keep"]:
             current = _rpc("terminal.get", dict(terminal=address, caller=f"ppid:{os.getppid()}"))
-            if current.get("created_ms") != row["created_ms"] or current["state"] != "live" or not member(current):
+            if current.get("created_ms") != row["created_ms"] or current["state"] != "live":
+                continue
+            if not member(current, instances=instances):
                 continue
             result = _rpc("terminal.keep", dict(terminal=address, keep=True))
             if result.get("keep"):

@@ -1,8 +1,15 @@
 # Ferret 交接记录
 
-最后更新 **2026-12-25 00:46:40 +08:00**
+最后更新 **2026-12-25 01:38:40 +08:00**
 
 ## 当前状态
+
+- **2026-12-25 01:38:40 +08:00** 分支 `refactor/decouple-ferret` 完成解耦及审查的 5 项修复（未提交、未安装到 `/Applications/Ferret.app`）：
+  - 新增公开镜像桥接 CLI [mirror_bridge.py](scripts/remote_mcp/mirror_bridge.py)（protocol v1）与 `app/tests/test_mirror_bridge.py`。
+  - 新增 [studio_client.py](scripts/codex_switch/studio_client.py)（含进程内 `match_instance()`）；改造 `sessions.py`、`t3code.py`、`t3_entry.sh`、`herdr.py`（`agents_online`/`enable_keep` 每快照仅调 1 次 `list_instances`）、`herdr_board.py`、`docs/skills/herdr-helper/`（`managed()` 加 PID 检查与退避）及 `collaboration.py`（自动迁移指向旧 Ferret `agent_launcher.py` 的模板与 `programs.json`）。
+  - 删除已迁至 Studio 的 7 个模块和 3 个旧测试；更新 `build.sh` 与 `install.sh`。
+  - 验证：`env -u FERRET_AGENT /usr/bin/python3 -B -m unittest discover -s app/tests` **445 项通过（1 跳过，0 失败）**；`bash app/scripts/build.sh` 成功构建并验签 `app/build/Ferret.app`；23 个代码文件全部 `< 20,000` 字节。
+  - 待用户确认后运行 `bash app/scripts/install.sh`（配套先安装 Studio 并执行 `runtime/setup.py --hooks`）。
 
 - **2026-12-25 00:46:40 +08:00** 已本地提交休眠 4517fcb、共享进度板 35f586d、Herdr 编号管理 46a32ef。配套 herdr-studio 180c5f9 已包含 AGY 收件箱修复 87a9310。未推送。执行 `git log -4 --oneline` 核对，测试及安装证据见下。
 

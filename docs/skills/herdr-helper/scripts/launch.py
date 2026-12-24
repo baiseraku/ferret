@@ -20,35 +20,36 @@ def hc(*argv, timeout=8):
 
 
 def verify_templates(jobs, existing):
-    launcher = RESOURCES / "codex_switch/agent_launcher.py"
-    if not launcher.is_file():
-        raise ValueError("请更新 Ferret，未找到统一启动器")
+    from codex_switch import studio_client
+    launcher = studio_client.launcher_path()
+    if not launcher or not launcher.is_file():
+        raise ValueError("请安装 Herdr Studio，未找到统一启动器")
     commands = {r["name"]: r.get("command") for r in hc("templates", "--json")["templates"]}
     for job in jobs:
         agent = job.get("template", "codex")
         expected = f"/usr/bin/python3 -I -B {launcher} {agent} --herdr-template"
         if job["name"] not in existing and commands.get(agent) != expected:
-            raise ValueError(f"{agent} 未配置 Ferret 启动器，请运行 scripts/install.py")
+            raise ValueError(f"{agent} 未配置 Studio 启动器，请运行 scripts/install.py")
 
 
 def managed(address, parent, agent, expected, wait=False):
-    from codex_switch.agent_launcher import registered
-    from codex_switch.vault import SwitchError
+    from codex_switch import studio_client
     timeout = 10 if expected.get("require_mcp") else 4
     deadline = time.monotonic() + (timeout if wait else 0)
+    interval = 0.2
     while True:
         row = hc("get", address, "--json", timeout=3)
         if row.get("parent") != parent or row.get("state") != "live":
             return False
         pid = (row.get("foreground") or {}).get("pid")
-        try:
-            if registered(agent, address, pid, expected):
+        if isinstance(pid, int) and not isinstance(pid, bool) and pid >= 2:
+            reply = studio_client.verify(agent, address, pid, expected)
+            if reply.get("verified") and not reply.get("sleeping"):
                 return True
-        except (SwitchError, ValueError, OSError):
-            return False
         if time.monotonic() >= deadline:
             return False
-        time.sleep(0.2)
+        time.sleep(interval)
+        interval = min(0.5, interval * 2)
 
 
 def live_detail(brief):

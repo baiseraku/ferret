@@ -363,8 +363,6 @@ class ProbeTests(Fixture):
 
 class DiscoveryTests(Fixture):
     def test_hc(self):
-        sid = str(uuid.uuid4())
-        sessions.register_session("main", sid, herdr_address="t1", launcher_pid=10, child_pid=11)
         states = {"t1": "idle", "t2": "working", "t3": "idle"}
 
         def hc(cmd):
@@ -380,42 +378,26 @@ class DiscoveryTests(Fixture):
         result = sessions.discover_sessions(hc)
         self.assertNotIn("hidden-body", json.dumps(result))
         self.assertEqual(result["blockingCount"], 1)
-        self.assertEqual(result["managedRestorableCount"], 1)
+        self.assertEqual(result["managedRestorableCount"], 0)
         self.assertFalse(result["allIdle"])
         self.assertEqual([s["role"] for s in result["sessions"]],
-                         ["managed_main", "helper", "unmanaged_main"])
+                         ["unmanaged_main", "helper", "unmanaged_main"])
         states["t2"] = "idle"
         self.assertTrue(sessions.discover_sessions(hc)["allIdle"])
-        sessions.register_session("helper", None, herdr_address="t2", launcher_pid=12, child_pid=13)
-        managed = sessions.discover_sessions(hc)
-        self.assertEqual(managed["managedRestorableCount"], 2)
-        self.assertTrue(managed["sessions"][1]["canAutoRestore"])
-        other = sessions.discover_sessions(hc, self.root / "other")
-        self.assertEqual(other["sessions"][1]["blockingReason"], "CODEX_HOME 不一致")
         states["t2"] = "blocked"
         self.assertFalse(sessions.discover_sessions(hc)["allIdle"])
-        sessions.unregister_session("main")
-        self.assertEqual(sessions.discover_sessions(hc)["managedRestorableCount"], 0)
 
-    def test_missing_id_without_hc_binary(self):
-        binary = self.root / ".local/bin/hc"
-        binary.parent.mkdir(parents=True)
-        binary.touch(mode=0o700)
-        sessions.register_session("test", None, herdr_address="t1", launcher_pid=os.getpid(), child_pid=5)
-
-        def runner(args):
-            self.assertEqual(args[0], "hc")
-            if args[1] == "ls":
-                return [dict(agent="codex", address="t1")]
-            return dict(status="idle", foreground={"pid": os.getpid()})
-
-        with patch.dict(os.environ, PATH=""):
-            item, = sessions.discover_sessions(runner)["sessions"]
-            self.assertTrue(item["canAutoRestore"])
-            self.assertIsNone(item["blockingReason"])
-            self.assertEqual((item["instanceId"], item["childPid"]), ("test", 5))
-            other = sessions.discover_sessions(runner, self.root / "other")
-            self.assertEqual(other["sessions"][0]["blockingReason"], "CODEX_HOME 不一致")
+    def test_studio_delegation_and_fallback(self):
+        expected = dict(ok=True, hcAvailable=True, allIdle=True, blockingCount=0,
+                        managedRestorableCount=1, sessions=[])
+        with patch.object(sessions.studio_client, "available", return_value=True), \
+             patch.object(sessions.studio_client, "discover_sessions", return_value=expected) as deleg:
+            self.assertEqual(sessions.discover_sessions(codex_home=self.root), expected)
+            deleg.assert_called_once_with(self.root)
+        with patch.object(sessions.studio_client, "available", return_value=False):
+            reply = sessions.control_launchers(["abc"], "resume")
+            self.assertFalse(reply["ok"])
+            self.assertEqual(reply["errorCode"], "studio_unavailable")
 
     def test_unavailable(self):
         def missing(cmd):

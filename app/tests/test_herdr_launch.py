@@ -20,9 +20,11 @@ class LaunchTests(unittest.TestCase):
         self.rows = [dict(address="t1", state="live")]
         self.receipt = dict(sent=True, started=False)
         self.resources = path.parents[4] / "scripts"
+        self.launcher = path.parents[5] / "herdr-studio/mods/studio/runtime/agent_launcher.py"
         for context in (patch.object(launch, "hc", self.command),
                         patch.object(launch, "RESOURCES", self.resources),
                         patch.object(launch, "managed", return_value=True),
+                        patch("codex_switch.studio_client.launcher_path", return_value=self.launcher),
                         patch.dict(launch.os.environ, HC_TERMINAL_ID="t1"),
                         patch.object(launch, "timeline", return_value=True)):
             context.start()
@@ -38,7 +40,7 @@ class LaunchTests(unittest.TestCase):
             row = next(r for r in self.rows if r["address"] == args[0])
             return {"parent": None, **row}
         if verb == "templates":
-            cmd = f"/usr/bin/python3 -I -B {self.resources}/codex_switch/agent_launcher.py"
+            cmd = f"/usr/bin/python3 -I -B {self.launcher}"
             return dict(templates=[dict(name=a, command=f"{cmd} {a} --herdr-template") for a in ("codex", "agy", "mcode")])
         self.assertEqual(verb, "run")
         name = args[args.index("--name") + 1]

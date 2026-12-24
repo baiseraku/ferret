@@ -3,6 +3,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    __package__ = "codex_switch"
 
 from . import vault
 
@@ -87,3 +92,7 @@ def launch(agent, args):
                     return relay([binary, *args], env, path, original)
             os.execve(binary, [binary, *args], env)
     raise FileNotFoundError(f"找不到 {agent} 可执行文件")
+
+
+if __name__ == "__main__":
+    sys.exit(launch(sys.argv[1], sys.argv[2:]))

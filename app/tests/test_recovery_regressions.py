@@ -56,12 +56,6 @@ class TransactionTests(Fixture):
         self.assertTrue(reply["ok"])
         self.assertFalse(self.intent.exists())
 
-    def test_dead_paused_launcher(self):
-        sessions.register_session("gone", None, launcher_pid=98765, child_pid=0, state="paused")
-        with patch.object(sessions.os, "kill", side_effect=ProcessLookupError()):
-            reply = sessions.discover_sessions(lambda _: [])
-        self.assertEqual(reply["sessions"], [])
-
 
 class MirrorModeTests(MirrorFixture):
     def test_mode_conflict_precedes_refresh(self):

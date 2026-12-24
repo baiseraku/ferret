@@ -83,8 +83,8 @@ class T3IdleTests(unittest.TestCase):
                 stage.replace(root / "auth.json")
 
             login("A", "old")
-            cmd = [sys.executable, "-I", "-B", ROOT / "scripts/codex_switch/agent_launcher.py",
-                   "--t3", "codex", "app-server"]
+            cmd = [sys.executable, "-I", "-B", ROOT / "scripts/codex_switch/t3code.py",
+                   "codex", "app-server"]
             with subprocess.Popen(cmd, env=dict(os.environ, CODEX_HOME=tmp, PATH=tmp),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
                 def exchange(method, tid):

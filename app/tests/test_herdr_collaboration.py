@@ -55,10 +55,31 @@ class CollaborationTests(unittest.TestCase):
         row = terminal("t42", "Python")
         row["foreground"]["pid"] = 42
         row["status"].pop("app")
-        with patch("codex_switch.agent_launcher.registered", side_effect=lambda name, *_: name == "mcode"):
+        instances = [dict(agent="mcode", herdrAddress="t42", state="running",
+                          launcherPid=42, childPid=43, sleeping=False)]
+        with patch("codex_switch.studio_client.list_instances", return_value=instances) as list_mock, \
+             patch("codex_switch.studio_client._not_exited", return_value=True):
             member = herdr.member(row)
             self.assertEqual(member["model"], "mcode")
             self.assertFalse(member["canSend"])
+            list_mock.assert_called_once()
+
+    def test_agents_online_queries_studio_once(self):
+        rows = []
+        instances = []
+        for i in range(1, 6):
+            row = terminal(f"t{i}", "Python")
+            row["foreground"]["pid"] = 100 + i
+            row["status"].pop("app")
+            rows.append(row)
+            instances.append(dict(agent="codex", herdrAddress=f"t{i}", state="running",
+                                  launcherPid=100 + i, childPid=200 + i, sleeping=False))
+        with patch.object(herdr, "_rpc", return_value=dict(terminals=rows)), \
+             patch("codex_switch.studio_client.list_instances", return_value=instances) as list_mock, \
+             patch("codex_switch.studio_client._not_exited", return_value=True):
+            found = herdr.agents_online()
+            self.assertEqual(len(found), 5)
+            list_mock.assert_called_once()
 
     def test_enable_only_live_agents_once(self):
         self.rows.append(dict(terminal("t9", "codex"), state="finished"))

@@ -172,3 +172,26 @@ class CollaborationMode(unittest.TestCase):
             for profile in ("lean", "full"):
                 opts = client.options(None, None, "read-only", profile)
                 self.assertFalse(opts["config"]["mcp_servers.ferret-helpers.enabled"])
+
+    def test_migrates_legacy_ferret_templates_and_programs(self):
+        legacy = "/Applications/Ferret.app/Contents/Resources/codex_switch/agent_launcher.py"
+        expected = str(self.home / ".config/herdr-app/mods/studio/runtime/agent_launcher.py")
+        tpl_dir = self.home / ".config/herdr-core/templates"
+        tpl_dir.mkdir(parents=True)
+        (tpl_dir / "codex.md").write_text(f"---\nname: codex\ncommand: /usr/bin/python3 -I -B {legacy} codex --herdr-template\n---\nold\n")
+        custom_tpl = "---\nname: agy\ncommand: /custom/agy\n---\ncustom\n"
+        (tpl_dir / "agy.md").write_text(custom_tpl)
+        menu = self.home / ".config/herdr-app/programs.json"
+        menu.parent.mkdir(parents=True)
+        menu.write_text(json.dumps({"programs": {
+            "codex": {"icon": "x.svg", "run": ["/usr/bin/python3", "-I", "-B", legacy, "codex"]},
+            "other": {"run": ["/custom/tool"]},
+        }}))
+        switch("herdr", self.manager)
+        self.assertIn(expected, (tpl_dir / "codex.md").read_text())
+        self.assertNotIn(legacy, (tpl_dir / "codex.md").read_text())
+        self.assertEqual((tpl_dir / "agy.md").read_text(), custom_tpl)
+        self.assertIn(expected, (tpl_dir / "mcode.md").read_text())
+        programs = json.loads(menu.read_text())["programs"]
+        self.assertEqual(programs["codex"], {"icon": "x.svg", "run": ["/usr/bin/python3", "-I", "-B", expected, "codex"]})
+        self.assertEqual(programs["other"], {"run": ["/custom/tool"]})

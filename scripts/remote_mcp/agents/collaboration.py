@@ -33,11 +33,25 @@ def skill_file(tx, path, source, enabled, *, preserve_custom=False):
         "herdr-helper/SKILL.md": {
             "04e90c72b26b39a4fda227f78159bf5de4079e8180b5b765fe7e3c014e155ad7",
             "5733e5503f833b4eb738e2c5819e109330e269c069e396fe9d9e9cb0e28d4f66",
+            "3935565e80acdb03a7bf920e5975befa29d29a595b9d8fecf52c4bb006d564fa",
         },
         "scripts/launch.py": {
             "47517465e116c954335792d19b4f23a510b4d7fb90eeaaeb528eecea3f3a7a15",
             "ba09f1cdf684ececc4aeb55976b8b32160d0d78bc89aebbfc82fc0f3f6d3e37f",
             "2944b19d7c204a66ce7cb498e5541b1940f50e893a5e36bdcc19d1c28d631566",
+            "e897625709416b69636123e90ebcf085883f2b6ca6ce19cf05fdaa50add1eb23",
+        },
+        "scripts/install.py": {
+            "29cca438d49b69713814cd59918caea9f1bec5bf2ad0bbfb7ffbcdec058e284f",
+        },
+        "templates/agy.md": {
+            "0555f8d8c36cd9b13cdd115e3d3b420c2ff1cd2af5bd386ed73d8a99fcda0f25",
+        },
+        "templates/codex.md": {
+            "0d320542e960d8f49298dfb74f3fe9dd01607e6e03f6bcefadd666365f1651ed",
+        },
+        "templates/mcode.md": {
+            "a4574f9b6fcae017f215d9e39273d921afb280d764c5623a45e7a720d9cb2da7",
         },
     }
     if current not in (None, content) and hashlib.sha256(current).hexdigest() not in known.get(
@@ -63,6 +77,43 @@ def remove_old_helpers(tx, home, component):
             skill_file(tx, old, skill_root() / "ferret-helpers/SKILL.md", False, preserve_custom=True)
 
 
+LEGACY_LAUNCHER = "/Applications/Ferret.app/Contents/Resources/codex_switch/agent_launcher.py"
+
+
+def _uses_legacy_launcher(raw):
+    if raw is None:
+        return False
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return any(line.startswith("command:") and LEGACY_LAUNCHER in line for line in text.splitlines())
+
+
+def _migrate_programs(tx, home, launcher):
+    menu = home / ".config/herdr-app/programs.json"
+    raw = tx.read(menu)
+    if raw is None:
+        return
+    try:
+        data = json_object(raw)
+    except (ValueError, AgentError):
+        return
+    programs = data.get("programs")
+    if not isinstance(programs, dict):
+        return
+    changed = False
+    for entry in programs.values():
+        if not isinstance(entry, dict):
+            continue
+        cmd = entry.get("run")
+        if isinstance(cmd, list) and any(item == LEGACY_LAUNCHER for item in cmd):
+            entry["run"] = [launcher if item == LEGACY_LAUNCHER else item for item in cmd]
+            changed = True
+    if changed:
+        tx.write(menu, json_bytes(data))
+
+
 def skills(tx, home, mode, agy, codex_home):
     shared = home / ".agents/skills"
     root = skill_root()
@@ -76,6 +127,7 @@ def skills(tx, home, mode, agy, codex_home):
     source = root / "herdr-helper"
     # Keep scripts at their stable paths for sessions already in progress.
     if mode == "herdr":
+        launcher = str(home / ".config/herdr-app/mods/studio/runtime/agent_launcher.py")
         for relative in ("scripts/install.py", "scripts/launch.py", "templates/codex.md",
                          "templates/agy.md", "templates/mcode.md"):
             file = source / relative
@@ -83,8 +135,11 @@ def skills(tx, home, mode, agy, codex_home):
                 skill_file(tx, target / relative, file, True)
             if file.suffix == ".md":
                 template = home / ".config/herdr-core/templates" / file.name
-                if tx.read(template) is None:
-                    tx.write(template, file.read_bytes())
+                existing = tx.read(template)
+                if existing is None or _uses_legacy_launcher(existing):
+                    rendered = file.read_text(encoding="utf-8").replace("{LAUNCHER}", launcher)
+                    tx.write(template, rendered.encode("utf-8"))
+        _migrate_programs(tx, home, launcher)
     for target in targets:
         skill_file(tx, target / "SKILL.md", source / "SKILL.md", mode == "herdr")
 

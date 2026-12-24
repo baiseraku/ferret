@@ -35,7 +35,7 @@ required_files=(
   "${STAGE}/Contents/Resources/AppIcon.icns"
   "${STAGE}/Contents/Resources/remote_plugin/.claude-plugin/plugin.json"
   "${STAGE}/Contents/Resources/quota/cli.py"
-  "${STAGE}/Contents/Resources/codex_switch/agent_launcher.py"
+  "${STAGE}/Contents/Resources/codex_switch/studio_client.py"
   "${STAGE}/Contents/Resources/codex_switch/helper_checks.py"
   "${STAGE}/Contents/Resources/skills/herdr-helper/scripts/launch.py"
   "${STAGE}/Contents/Resources/skills/herdr-helper/SKILL.md"
@@ -51,6 +51,7 @@ required_files=(
   "${STAGE}/Contents/Resources/codex_mcp/herdr_ids.py"
   "${STAGE}/Contents/Resources/codex_switch/helper_options.py"
   "${STAGE}/Contents/Resources/remote_mcp/server.py"
+  "${STAGE}/Contents/Resources/remote_mcp/mirror_bridge.py"
   "${STAGE}/Contents/Resources/preview_mcp/server.py"
   "${STAGE}/Contents/Resources/manage_mcp/server.py"
 )

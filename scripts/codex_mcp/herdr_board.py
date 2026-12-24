@@ -8,15 +8,26 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "codex_mcp"
 
-from codex_switch import agent_launcher, sessions, vault
+from codex_switch import studio_client
 from . import board, herdr
 
 
+def not_exited(pid):
+    if type(pid) is not int or pid < 2:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def registrations():
-    for path in (sessions._registry(), agent_launcher.registry()):
-        for key, item in sessions._load(path).items():
-            if item.get("state") == "running" and item.get("herdrAddress"):
-                yield key, item
+    for item in studio_client.list_instances():
+        if item.get("state") == "running" and item.get("herdrAddress") and item.get("instanceId"):
+            yield item["instanceId"], item
 
 
 def verified(agents):
@@ -28,8 +39,8 @@ def verified(agents):
         row = agents[source][0]
         pid = (row.get("foreground") or {}).get("pid")
         if (type(pid) is int and pid > 1 and pid in (item.get("launcherPid"), item.get("childPid"))
-                and agent_launcher.not_exited(item.get("childPid"))
-                and agent_launcher.not_exited(item.get("launcherPid"))):
+                and not_exited(item.get("childPid"))
+                and not_exited(item.get("launcherPid"))):
             if source in result:
                 result[source] = None
             else:
@@ -41,7 +52,9 @@ def caller(managed, *, mcp):
     # A stdio server can have a filtered environment. Match its actual parent.
     # CLI commands run in separate sandbox sessions and inherit the launcher ID.
     address = os.getenv("HC_TERMINAL_ID")
-    instance = os.getenv("FERRET_CODEX_INSTANCE_ID") or os.getenv("FERRET_AGENT_INSTANCE_ID")
+    instance = (os.getenv("STUDIO_INSTANCE_ID")
+                or os.getenv("FERRET_CODEX_INSTANCE_ID")
+                or os.getenv("FERRET_AGENT_INSTANCE_ID"))
     for source, (key, child) in managed.items():
         matches = child == os.getppid() if mcp else source == address and key == instance
         if matches:
