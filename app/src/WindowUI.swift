@@ -135,7 +135,7 @@ extension AppDelegate {
         helperButton = collaboration
         let gear = makeTintButton("设置", symbol: "gearshape", target: self,
                                   action: #selector(onOpenAgentManagement), height: 32, flexibleWidth: true)
-        gear.toolTip = "设置 · Agent 集成、技能库与余额弹窗"
+        gear.toolTip = "设置 · Agent 集成、技能库、余额弹窗与 Herdr"
         gear.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(gear)
         settingsButton = gear

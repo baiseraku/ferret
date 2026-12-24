@@ -52,6 +52,7 @@ func runManagementTests() throws {
     let balance = uiDescendants(panel.content).compactMap { $0 as? BalancePreferences }.first!
     precondition(balance.frame.width > 300 && balance.frame.height > 40)
     precondition(balance.control.frame.width > 0 && !balance.control.isHiddenOrHasHiddenAncestor)
+    runHerdrIDTests()
 
     var config = AppConfig()
     config.servers = [SavedServer(name: "Fixture", sshHost: "fixture", probeHost: "fixture")]

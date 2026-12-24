@@ -13,9 +13,10 @@ final class AgentManagementView: NSView {
     var onLegacyCleanup: (() -> Void)?
     var onClose: (() -> Void)?
 
-    private let tabs = NSSegmentedControl(labels: ["Agent 集成", "技能库", "余额弹窗"], trackingMode: .selectOne,
+    private let tabs = NSSegmentedControl(labels: ["Agent 集成", "技能库", "余额弹窗", "Herdr"], trackingMode: .selectOne,
                                           target: nil, action: nil)
     private let library = SkillLibraryView()
+    private let herdrIDs = HerdrIDPreferences()
     private let list = NSStackView()
     private let scroll = NSScrollView()
     private let feedback = makeLabel("", color: Theme.mutedText, truncating: .byTruncatingTail)
@@ -37,9 +38,10 @@ final class AgentManagementView: NSView {
         tabs.target = self
         tabs.action = #selector(switchTab)
         tabs.segmentStyle = .rounded
-        tabs.setWidth(106, forSegment: 0)
-        tabs.setWidth(86, forSegment: 1)
-        tabs.setWidth(90, forSegment: 2)
+        tabs.setWidth(98, forSegment: 0)
+        tabs.setWidth(76, forSegment: 1)
+        tabs.setWidth(84, forSegment: 2)
+        tabs.setWidth(68, forSegment: 3)
         let title = makeLabel("设置", size: 22, weight: .semibold)
         let header = workspaceHorizontal([title, tabs, NSView(), refresh], spacing: 16)
         let footer = workspaceHorizontal([feedback, NSView(), cleanup, sync, close])
@@ -187,6 +189,7 @@ final class AgentManagementView: NSView {
     override func viewDidUnhide() {
         super.viewDidUnhide()
         if tabs.selectedSegment == 1 { library.refresh() }
+        if tabs.selectedSegment == 3 { herdrIDs.refresh() }
     }
 
     @objc private func switchTab() {
@@ -201,6 +204,9 @@ final class AgentManagementView: NSView {
         scroll.contentView.scroll(to: .zero)
         if tabs.selectedSegment == 2 {
             append(BalancePreferences())
+        } else if tabs.selectedSegment == 3 {
+            herdrIDs.refresh()
+            append(herdrIDs)
         } else if skills {
             library.refresh()
             append(library)
@@ -210,7 +216,9 @@ final class AgentManagementView: NSView {
     }
 
     @objc private func refreshTapped() {
-        if tabs.selectedSegment == 1 { library.refresh() } else { onRefresh?() }
+        if tabs.selectedSegment == 1 { library.refresh() }
+        else if tabs.selectedSegment == 3 { herdrIDs.refresh() }
+        else { onRefresh?() }
     }
     @objc private func syncTapped() { onSync?() }
     @objc private func cleanupTapped() { onLegacyCleanup?() }

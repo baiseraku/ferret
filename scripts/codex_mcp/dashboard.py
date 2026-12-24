@@ -94,6 +94,17 @@ if __name__ == "__main__":
             except ValueError as exc:
                 print(json.dumps(dict(errorCode="mode", detail=str(exc))))
                 sys.exit(1)
+        elif "herdrIds" in args:
+            from . import herdr_ids
+            try:
+                result = herdr_ids.handle(args["herdrIds"])
+            except ValueError as exc:
+                text = str(exc)
+                if text.startswith("CONFIRM_REQUIRED:"):
+                    print(json.dumps(dict(errorCode="confirm_required", detail=text.split(":", 1)[1]), ensure_ascii=False))
+                else:
+                    print(json.dumps(dict(errorCode="invalid_request", detail=text), ensure_ascii=False))
+                sys.exit(1)
         else:
             mode = herdr.selected_mode()
             if mode != "herdr" and any(k in args for k in ("pair", "notifyPeers", "maintain", "autoKeep")):

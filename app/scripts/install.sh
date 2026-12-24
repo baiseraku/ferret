@@ -48,6 +48,7 @@ required_files=(
   "${STAGE}/Contents/Resources/codex_mcp/peer_links.py"
   "${STAGE}/Contents/Resources/codex_mcp/board.py"
   "${STAGE}/Contents/Resources/codex_mcp/herdr_board.py"
+  "${STAGE}/Contents/Resources/codex_mcp/herdr_ids.py"
   "${STAGE}/Contents/Resources/codex_switch/helper_options.py"
   "${STAGE}/Contents/Resources/remote_mcp/server.py"
   "${STAGE}/Contents/Resources/preview_mcp/server.py"

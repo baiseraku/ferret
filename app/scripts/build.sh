@@ -80,6 +80,7 @@ done
   /usr/bin/python3 -E -s -B -c '
 import quota.cli
 import codex_mcp.server
+import codex_mcp.herdr_ids
 import codex_switch.cli
 import codex_switch.vault
 import codex_switch.quota_probe
