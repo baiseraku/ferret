@@ -4,6 +4,8 @@ import json
 import sqlite3
 import time
 
+from . import board
+
 
 def function(name, desc, fields, required=()):
     return dict(type="function", name=name, description=desc, deferLoading=False,
@@ -12,6 +14,8 @@ def function(name, desc, fields, required=()):
 
 
 TOOLS = [
+    function("ferret_board", board.DESCRIPTION,
+             {"text": {"type": "string", "minLength": 1, "maxLength": board.LIMIT}}),
     function("ferret_peers", "List other Ferret helpers in your team and their thread IDs.", {}),
     function("ferret_message", "Send routine coordination directly to a helper UUID. Reply to the dashboard with to=user. Address the supervisor (to=supervisor) only for a blocker, decision or requested result. May wake an idle helper once. Set wake=false for FYI. Auto-woken replies never wake others.",
              {"to": {"type": "string"}, "text": {"type": "string"}, "wake": {"type": "boolean"}}, ["to", "text"]),
@@ -107,7 +111,9 @@ class Mailbox:
             if params["threadId"] != sender:
                 raise ValueError("会话不匹配")
             tool, args = params["tool"], params["arguments"]
-            if tool == "ferret_peers":
+            if tool == "ferret_board":
+                result = board.helper(self.project, sender, args)
+            elif tool == "ferret_peers":
                 team = self.project.load(sender).get("team", "legacy")
                 result = [dict(id=r["id"], name=r["name"], state=r["state"]) for r in self.project.list()
                           if r["id"] != sender and r.get("team", "legacy") == team]
@@ -124,6 +130,9 @@ class Mailbox:
             else:
                 raise ValueError("未知工具")
             success = True
-        except (TypeError, KeyError, ValueError, OSError, sqlite3.Error):
-            result, success = {"error": "请检查同项目收件人、消息长度与参数。"}, False
+        except (TypeError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+            error = "请检查同项目收件人、消息长度与参数。"
+            if isinstance(params, dict) and params.get("tool") == "ferret_board":
+                error = str(exc) if isinstance(exc, ValueError) else "无法访问当前协作组的留言板"
+            result, success = {"error": error}, False
         return dict(success=success, contentItems=[dict(type="inputText", text=json.dumps(result, ensure_ascii=False))])

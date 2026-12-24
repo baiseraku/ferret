@@ -55,6 +55,7 @@ struct Collaboration: Decodable {
     var autoKeep: Bool?
     var earlier: [Note]?
     var links: [PeerLink]?
+    var board: ProgressBoard?
 }
 
 final class HelperGraph: NSView {

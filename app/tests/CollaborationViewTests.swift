@@ -1,6 +1,7 @@
 import Cocoa
 
 func runCollaborationViewTests() {
+    runBoardViewTests()
     let teams = ["/Users/example/Ferret", "/srv/a/shared/data", "/srv/b/shared/data"].map {
         Collaboration.Team(key: $0, team: "2 个 Agent", project: $0, members: [])
     }

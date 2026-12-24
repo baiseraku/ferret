@@ -2,25 +2,28 @@ import Cocoa
 
 final class HelperDashboard: NSView {
     override var isFlipped: Bool { true }
-    private let title = NSTextField(labelWithString: "Agent 协作")
-    private let recovery = NSTextField(labelWithString: "")
+    let title = NSTextField(labelWithString: "Agent 协作")
+    let recovery = NSTextField(labelWithString: "")
     var onModeChanged: (() -> Void)?
-    private let mode = CollaborationSlider()
-    private let placeholder = CollaborationPlaceholder()
+    let mode = CollaborationSlider()
+    let placeholder = CollaborationPlaceholder()
     private var modeNotice: String?
-    private let teams = NSPopUpButton()
-    private let launch = NSButton(checkboxWithTitle: "自动启动 ChatGPT 桌面端", target: nil, action: nil)
-    private let graph = HelperGraph()
-    private let diagram = TimelineViewport()
-    private let latest = NSButton(title: "回到现在", target: nil, action: nil)
-    private let divider = NSBox()
-    private let caption = NSTextField(labelWithString: "协作消息")
-    private let status = NSTextField(labelWithString: "")
-    private let history = NSScrollView()
-    private let cards = MessageCards()
-    private let recipients = NSPopUpButton()
-    private let message = NSTextField()
-    private lazy var send = makeTintButton("发送", symbol: "paperplane", target: self,
+    let teams = NSPopUpButton()
+    let launch = NSButton(checkboxWithTitle: "自动启动 ChatGPT 桌面端", target: nil, action: nil)
+    let graph = HelperGraph()
+    let diagram = TimelineViewport()
+    let displayMode = NSSegmentedControl(labels: ["时间线", "共享信息板"], trackingMode: .selectOne, target: nil, action: nil)
+    let board = ProgressBoardView()
+    var showingBoard: Bool { displayMode.selectedSegment == 1 }
+    let latest = NSButton(title: "回到现在", target: nil, action: nil)
+    let divider = NSBox()
+    let caption = NSTextField(labelWithString: "协作消息")
+    let status = NSTextField(labelWithString: "")
+    let history = NSScrollView()
+    let cards = MessageCards()
+    let recipients = NSPopUpButton()
+    let message = NSTextField()
+    lazy var send = makeTintButton("发送", symbol: "paperplane", target: self,
                                            action: #selector(post), height: 28, flexibleWidth: true)
     private var timer: Timer?
     private var pollDelay: TimeInterval = 5
@@ -65,6 +68,12 @@ final class HelperDashboard: NSView {
             if let existing { args["disconnect"] = existing }
             self.submit(args, posting: false)
         }
+        displayMode.target = self
+        displayMode.action = #selector(selectDisplay)
+        displayMode.selectedSegment = 0
+        displayMode.controlSize = .small
+        displayMode.setAccessibilityLabel("协作视图")
+        board.onChange = { [weak self] in self?.reloadBoard() }
         diagram.documentView = graph
         for scroll in [diagram, history] {
             scroll.drawsBackground = false
@@ -91,7 +100,7 @@ final class HelperDashboard: NSView {
         message.target = self
         message.action = #selector(post)
         message.usesSingleLineMode = true
-        for view in [title, recovery, mode, teams, launch, diagram, diagram.timeline, latest, divider, caption, status, history, recipients, message, send] {
+        for view in [title, recovery, mode, teams, launch, displayMode, board, diagram, diagram.timeline, latest, divider, caption, status, history, recipients, message, send] {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
@@ -101,39 +110,29 @@ final class HelperDashboard: NSView {
 
     override func layout() {
         super.layout()
-        let w = bounds.width - 20
-        let h = bounds.height
-        guard w > 300, h > 220 else { return }
-        title.frame = NSRect(x: 10, y: 0, width: 170, height: 30)
-        recovery.frame = NSRect(x: 164, y: 7, width: w - 375, height: 20)
-        launch.frame = NSRect(x: w - 202, y: 4, width: 212, height: 22)
-        let sliderWidth = min(318, max(260, w * 0.52))
-        mode.frame = NSRect(x: 10, y: 39, width: sliderWidth, height: 30)
-        teams.frame = NSRect(x: sliderWidth + 19, y: 41, width: w - sliderWidth - 7, height: 26)
-        placeholder.frame = NSRect(x: 10, y: (h - 82) / 2, width: w, height: 130)
-        let bar: CGFloat = diagram.timeline.hasHistory ? 24 : 0
-        let available = min(h - 256 - bar, floor((h - 104) * 0.64))
-        graph.spacing = h < 500 ? 48 : 52
-        if graph.leader != nil && h < 500 { graph.spacing = 41 }
-        let rows = floor((available - graph.headerHeight) / graph.spacing)
-        let height = min(graph.requiredHeight, max(126, rows * graph.spacing + graph.headerHeight))
-        diagram.frame = NSRect(x: 10, y: 76, width: w, height: height)
-        graph.setFrameSize(NSSize(width: diagram.contentSize.width, height: graph.requiredHeight))
-        diagram.timeline.frame = NSRect(x: 10, y: diagram.frame.maxY + 6, width: w - 84, height: 13)
-        latest.frame = NSRect(x: w - 65, y: diagram.frame.maxY + 2, width: 78, height: 23)
-        let y = diagram.frame.maxY + bar + 9
-        divider.frame = NSRect(x: 10, y: y, width: w, height: 1)
-        if !placeholder.isHidden {
-            status.frame = NSRect(x: 10, y: h - 36, width: w, height: 20)
-            return
-        }
-        caption.frame = NSRect(x: 10, y: y + 12, width: 100, height: 19)
-        status.frame = NSRect(x: 110, y: y + 12, width: w - 100, height: 19)
-        history.frame = NSRect(x: 10, y: y + 34, width: w, height: max(0, h - y - 82))
-        cards.resize()
-        recipients.frame = NSRect(x: 8, y: h - 38, width: 145, height: 26)
-        message.frame = NSRect(x: 158, y: h - 38, width: w - 234, height: 26)
-        send.frame = NSRect(x: w - 66, y: h - 39, width: 76, height: 28)
+        layoutContent()
+    }
+
+    @objc private func selectDisplay() {
+        graph.drag = nil
+        board.reset()
+        updateDisplay(managed: current?.selection.managed == true)
+        reloadBoard()
+    }
+
+    private func reloadBoard() {
+        generation += 1
+        previousResponse = nil
+        if !isHidden && timer != nil { refresh() }
+    }
+
+    func updateDisplay(managed: Bool) {
+        displayMode.isHidden = !managed
+        diagram.isHidden = !managed || showingBoard
+        board.isHidden = !managed || !showingBoard
+        diagram.timeline.isHidden = diagram.isHidden || !diagram.timeline.hasHistory
+        latest.isHidden = diagram.timeline.isHidden
+        needsLayout = true
     }
 
     @objc private func goLive() { diagram.timeline.move(to: diagram.timeline.now) }
@@ -152,6 +151,8 @@ final class HelperDashboard: NSView {
     func hide() {
         timer?.invalidate()
         timer = nil
+        generation += 1
+        board.reset()
         previousResponse = nil
         isHidden = true
     }
@@ -165,6 +166,7 @@ final class HelperDashboard: NSView {
 
     private func controls() {
         mode.isEnabled = !writing
+        displayMode.isEnabled = !writing
         launch.isEnabled = !writing && current != nil
         teams.isEnabled = !writing && key != nil
         let active = !writing && key != nil && key == current?.key
@@ -183,6 +185,7 @@ final class HelperDashboard: NSView {
     @objc private func pickTeam() {
         drafts[draftKey] = message.stringValue
         graph.drag = nil
+        board.reset()
         key = teams.selectedItem?.representedObject as? String
         status.stringValue = "读取中…"
         generation += 1
@@ -253,6 +256,7 @@ final class HelperDashboard: NSView {
                         default: break
                         }
                         self.onModeChanged?()
+                        self.board.reset()
                         self.current = nil
                         self.drafts[self.draftKey] = self.message.stringValue
                         self.key = nil
@@ -273,10 +277,15 @@ final class HelperDashboard: NSView {
     }
 
     private func refresh() {
-        guard !reading, !writing else { return }
+        guard !isHidden, !reading, !writing else { return }
         reading = true
         let sequence = generation
-        let request = try! JSONEncoder().encode(["key": key ?? ""])
+        var query = ["key": key ?? ""]
+        if showingBoard {
+            query["board"] = board.selected
+            if key == current?.key { query["focus"] = graph.selected }
+        }
+        let request = try! JSONEncoder().encode(query)
         DispatchQueue.global(qos: .utility).async {
             let raw = try? HelperBridge.run(request)
             let data = raw.flatMap { try? JSONDecoder().decode(Collaboration.self, from: $0) }
@@ -295,7 +304,10 @@ final class HelperDashboard: NSView {
                     self.timer?.fireDate = Date(timeIntervalSinceNow: self.pollDelay)
                     self.display(data)
                 }
-                else { self.status.stringValue = "读取失败，稍后重试" }
+                else {
+                    self.status.stringValue = "读取失败，稍后重试"
+                    if self.showingBoard { self.board.reset("共享信息板读取失败，稍后重试") }
+                }
             }
         }
     }
@@ -326,12 +338,10 @@ final class HelperDashboard: NSView {
         graph.linkable = data.key?.hasPrefix("workspace:") == true && !members.isEmpty
         graph.timelineNotes = (data.earlier ?? []) + data.notes
         let rows = [leader].compactMap { $0 } + members
-        let hadHistory = diagram.timeline.hasHistory
         diagram.timeline.update(rows: isHerdr ? rows : [], notes: isHerdr ? graph.timelineNotes : [],
                                 now: Date().timeIntervalSince1970, reset: current?.key != data.key)
-        diagram.timeline.isHidden = !diagram.timeline.hasHistory
-        latest.isHidden = !diagram.timeline.hasHistory
-        if hadHistory != diagram.timeline.hasHistory { needsLayout = true }
+        updateDisplay(managed: data.selection.managed)
+        if !board.isHidden { board.display(data.board) }
         launch.title = isHerdr ? "自动保留活跃对话" : "自动启动 ChatGPT 桌面端"
         launch.toolTip = isHerdr ? "为活跃 Agent 开启 keep。仅上报续聊命令的程序能恢复对话。关闭后保留已开启的终端设置。" : nil
         launch.state = (data.autoKeep ?? data.launch) ? .on : .off

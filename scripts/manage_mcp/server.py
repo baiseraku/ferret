@@ -12,6 +12,7 @@ if not __package__ or __package__.startswith("scripts."):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from codex_switch import quota_probe, vault
+from codex_mcp import board, herdr_board
 from remote_mcp import server as transport
 
 SOCKET = Path.home() / "Library/Application Support/Ferret/manage/control.sock"
@@ -27,6 +28,8 @@ def tool(description, properties=None, required=(), write=False):
 
 
 TOOLS = {
+    "ferret_herdr_board": tool("Only for a managed Herdr agent. " + board.DESCRIPTION,
+                               {"text": dict(TEXT, maxLength=board.LIMIT)}, write=True),
     "ferret_accounts": tool("List local Codex account IDs, labels and active state without credentials."),
     "ferret_quota": tool("Read Ferret quota cards (cached when valid), or probe each Codex account.",
                          {"scope": {"type": "string", "enum": ["cards", "codex"]},
@@ -56,7 +59,7 @@ def validate(name, args):
         if field["type"] == "boolean":
             if type(value) is not bool:
                 raise ValueError("Expected boolean")
-        elif (not isinstance(value, str) or not value.strip() or len(value) > 4096
+        elif (not isinstance(value, str) or not value.strip() or len(value) > field.get("maxLength", 4096)
               or any(ord(c) < 32 for c in value) or ("enum" in field and value not in field["enum"])):
             raise ValueError("Invalid " + key)
     if name == "ferret_create_workspace":
@@ -96,6 +99,13 @@ def accounts(local):
 
 
 def run(name, args):
+    if name == "ferret_herdr_board":
+        try:
+            return dict(ok=True, **herdr_board.access(mcp=True, **args))
+        except (ValueError, KeyError, OSError, TypeError, vault.SwitchError) as exc:
+            if str(exc) == board.TOO_LARGE:
+                return dict(ok=False, errorCode="note_too_large", detail=board.TOO_LARGE)
+            return dict(ok=False, errorCode="check_herdr_identity_or_board")
     if name == "ferret_accounts":
         return accounts(True)
     if name == "ferret_quota":

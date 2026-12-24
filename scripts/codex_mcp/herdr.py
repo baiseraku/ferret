@@ -122,8 +122,9 @@ def enable_keep():
     return dict(active=len(agents), enabled=changed)
 
 
-def teams():
-    agents = agents_online()
+def teams(agents=None):
+    if agents is None:
+        agents = agents_online()
     saved = resume_ids() if agents else set()
     for row, info in agents.values():
         info["resume"] = (row["address"], row["created_ms"]) in saved
@@ -225,7 +226,8 @@ def request(args):
         except (OSError, ValueError, SwitchError):
             return dict(unavailable=True)
     try:
-        groups = teams()
+        agents = agents_online()
+        groups = teams(agents)
     except (OSError, ValueError, KeyError, SwitchError):
         if "text" in args or "pair" in args:
             raise
@@ -249,7 +251,9 @@ def request(args):
         return dict(sent=True, logged=True)
     group = group or next(iter(groups), None)
     notes, earlier = history(group["key"], peer_links.roster(group)) if group else ([], [])
-    return dict(groups=groups, key=group and group["key"], launch=False, autoKeep=marker.is_file(), core="online",
+    from codex_mcp import dashboard_boards
+    return dict(groups=groups, key=group and group["key"], board=dashboard_boards.view(args, group, agents=agents),
+                launch=False, autoKeep=marker.is_file(), core="online",
                 notes=notes, earlier=earlier, links=peer_links.links(group) if group else [])
 
 

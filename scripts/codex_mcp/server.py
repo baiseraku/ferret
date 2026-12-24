@@ -13,6 +13,7 @@ if not __package__:
     __package__ = "codex_mcp"
 
 from remote_mcp import server as transport
+from . import board
 from .client import Client
 from .wait import wait_batch
 from .desktop import ensure_running
@@ -64,6 +65,8 @@ TOOLS = {
     "codex_messages": ("Read only notes addressed to the supervisor by default. Explicit recipient UUID or all for troubleshooting.",
                        dict(team=TEAM, recipient=text_field(36, "Recipient"), after=number(0, 2147483647),
                             wait_seconds=number(0, 10)), []),
+    "codex_board": (board.DESCRIPTION + " Use the same team as codex_create.",
+                    dict(team=TEAM, text=text_field(board.LIMIT, "Optional short progress update")), []),
     "codex_cancel": ("Request cancellation of a running turn from this MCP instance.", THREAD, ["id"]),
 }
 
@@ -155,8 +158,9 @@ class Server(transport.Server):
         name = params.get("name")
         args = arguments(name, params.get("arguments", {}))
         root = project_path(roots, self.cwd, args.pop("project", None))
-        if name in ("codex_create", "codex_list", "codex_messages", "codex_message"):
-            team = args.setdefault("team", owner(params, self.connection_team))
+        supervisor = owner(params, self.connection_team)
+        if name in ("codex_create", "codex_list", "codex_messages", "codex_message", "codex_board"):
+            team = args.setdefault("team", supervisor)
             if team == "new":
                 if name != "codex_create":
                     raise ValueError("仅创建时可使用 new")
@@ -164,7 +168,7 @@ class Server(transport.Server):
             if name == "codex_create" and team == "legacy":
                 raise ValueError("legacy 仅用于查看旧成员")
         try:
-            result = self.call(name, args, Project(root))
+            result = self.call(name, args, Project(root, supervisor))
             failed = False
         except (ValueError, OSError, KeyError, TypeError) as exc:
             result = dict(error=str(exc) if type(exc) is ValueError else "无法访问 Codex，请检查 CLI、登录及目录权限。")
@@ -193,6 +197,8 @@ class Server(transport.Server):
             return self.jobs.release(project, **args)
         if name == "codex_list":
             return roster(project, args["team"], args.get("scope", "mine"))
+        if name == "codex_board":
+            return board.desktop(project, args["team"], text=args.get("text"))
         if name == "codex_send":
             result = self.jobs.send(project, **args)
             result["desktopApp"] = ensure_running()
@@ -226,6 +232,7 @@ class Server(transport.Server):
         if row["state"] in ("starting", "running") and not args.get("last_task"):
             return dict(id=row["id"], state=row["state"])
         previous = row.pop("lastTask", None)
+        row.pop("supervisor", None)
         if args.get("last_task") and row.get("wakeSeq"):
             if not previous:
                 raise ValueError("没有可读取的上次派发结果")

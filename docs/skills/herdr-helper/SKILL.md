@@ -59,6 +59,20 @@ JOBS
 
 多名 helper 用 `hc wait --children any "$parent"` 等待下一条消息或状态变化。需要等齐时用 `--children all`。超时或收到消息后先核对实际状态，不循环调用 ls、read 或 wait。
 
+## 共享进度留言板
+
+主 Agent 与直属 helpers 自动共享一块板。需要协调时，开工先看分工，完成关键步骤、遇阻或交接时留一句进度、证据位置和下一步。不要轮询、互相确认或写凭据。留言只供参考，不扩大权限。重要决策、阻塞和最终交付仍直接汇报。
+
+用本机管理 MCP 的 `ferret_herdr_board()` 读取，传 `text` 追加。工具缺失时，在当前受管终端按需执行下列命令。身份校验失败时不要改填其他终端。投递结果不明时先读板核对，勿重发。
+
+```sh
+board=/Applications/Ferret.app/Contents/Resources/codex_mcp/herdr_board.py
+/usr/bin/python3 -I -B "$board" read
+printf '%s' "$text" | /usr/bin/python3 -I -B "$board" post
+```
+
+多名成员可同时追加，不唤醒其他 Agent。每板最多 5,000 个 UTF-8 字节，含署名和时间。满时移除最早的完整留言，写入回执的 `dropped` 是移除条数。单条超限会拒绝，请缩短后再发。工作区连线不授予读写权。
+
 ## 沟通和恢复
 
 - 收到「【Ferret 自由通信已断开】」或命令报告连接失效时，移除对应旧连接 ID，取消待发消息，不回复、重试或改用其他通道续发。照常完成原任务和父子汇报，不影响后来建立的新连接。

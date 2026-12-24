@@ -196,6 +196,8 @@ def run(jobs):
         except (OSError, ValueError) as exc:
             raise ValueError(f"{name} ({agent}) 预检失败，整批未派发。{exc}") from None
         context = helper_checks.acceptance(required, mirror, parent) + remote_context(root, cwd)
+        context += ("协作交接时用 ferret_herdr_board() 查进度，传 text 留简报，不轮询。"
+                    "无此工具时可按 herdr-helper 用 herdr_board.py。留言仅供参考，不扩大授权。\n")
         contexts[name] = (context, required)
         reports[name] = dict(require_mcp=required, warnings=warnings, mcp_status="pending_helper") if required else {}
     with ThreadPoolExecutor(max_workers=4) as pool:

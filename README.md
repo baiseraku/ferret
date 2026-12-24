@@ -6,7 +6,7 @@ Ferret 是一个 macOS 工具，支持以下操作。
 2. 添加、编辑、删除 SSH 服务器记录（直接填 `~/.ssh/config` 里的 `Host` 名即可）；
 3. 展示本机网络代理是否通畅；
 4. 在菜单栏面板查看 DeepSeek、Codex、Antigravity 和 MiniMax 的额度状态；
-5. 在「Agent 协作」切换原生、桌面端、Herdr 或 T3Code（共享 Codex 登录），使用 Codex 主会话预建 Codex 对话、派发任务和让同项目 helper 互发消息，见[使用说明](docs/FERRET_GUIDE.md#6-agent-协作)。
+5. 在「Agent 协作」切换原生、桌面端、Herdr 或 T3Code（共享 Codex 登录），使用 Codex 主会话预建 Codex 对话、派发任务和让同项目 helper 互发消息。Herdr 和桌面端均支持主 Agent 与直属 helpers 共用 5 KB 进度留言板，可在「时间线」旁切换到「共享信息板」查看，见[使用说明](docs/FERRET_GUIDE.md#6-agent-协作)。
 6. 提供悬浮文件预览 MCP（`ferret-preview`）、多对话分组隔离与一键标注导出 PNG 边栏。
 
 界面瘦身之后，主窗口直接打开远端工作区；服务器只是工作区的绑定键，SSH 的 HostName、端口、用户名、密钥和跳板全部交给 OpenSSH 配置。
@@ -18,7 +18,7 @@ Ferret 是一个 macOS 工具，支持以下操作。
 3. 其他支持 stdio 的客户端可使用 `/usr/bin/python3 -u /Applications/Ferret.app/Contents/Resources/manage_mcp/server.py`。账号和额度查询可独立运行。列出服务器、创建镜像与切号需要启动 Ferret。
 4. 更新或移除单项技能前，应用会将原目录移到 `~/Library/Application Support/Ferret/SkillBackups/`。内容不同可能来自本地修改。批量安装只补缺，路径冲突时跳过。
 
-工具参数见[管理技能](docs/skills/ferret-manage/SKILL.md)。切换账号可能重启 Codex 和受管终端。写操作返回任务 ID，用 `ferret_job` 查询完成情况，最近 32 个任务只保存在当前应用进程内。管理接口仅允许已保存服务器和 read-only、workspace-write 两种模式。两者均禁止启动远端命令和终止后台任务。workspace-write 限制文件写入路径，不限制读取范围。仅在图形界面明确选择 full-access 后才能按远端账号权限运行命令。
+工具参数见[管理技能](docs/skills/ferret-manage/SKILL.md)。切换账号可能重启 Codex 和受管终端。切号和创建镜像会返回任务 ID，用 `ferret_job` 查询完成情况，最近 32 个任务只保存在当前应用进程内。管理接口仅允许已保存服务器和 read-only、workspace-write 两种模式。两者均禁止启动远端命令和终止后台任务。workspace-write 限制文件写入路径，不限制读取范围。仅在图形界面明确选择 full-access 后才能按远端账号权限运行命令。
 
 ## 功能
 

@@ -17,12 +17,13 @@ from .warm import WarmClients
 
 
 def brief(row):
-    return {k: v for k, v in row.items() if k not in ("answer", "lastTask")}
+    return {k: v for k, v in row.items() if k not in ("answer", "lastTask", "supervisor")}
 
 
 class Project:
-    def __init__(self, root):
+    def __init__(self, root, supervisor=None):
         self.root = root
+        self.supervisor = supervisor
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
         self.home = home
         key = hashlib.sha256(os.fsencode(home) + b"\0" + os.fsencode(root)).hexdigest()
@@ -114,11 +115,11 @@ class Project:
                     tid, actual, level = client.start(title, options)
                     row = dict(id=tid, name=title, model=actual, effort=level or effort,
                                access=access, profile=profile, team=team, project=str(self.root), state="ready",
-                               desktop="codex://threads/" + tid)
+                               supervisor=self.supervisor, desktop="codex://threads/" + tid)
                     client.bound = client.binding(row)
                     client.keep = True
                 self.save(row)
-                created.append(row)
+                created.append(brief(row))
             except Exception:
                 if not created:
                     raise

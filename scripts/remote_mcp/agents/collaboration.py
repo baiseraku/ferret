@@ -25,12 +25,17 @@ def skill_file(tx, path, source, enabled, *, preserve_custom=False):
     known = {
         "ferret-preview/SKILL.md": {"6d91c9b9968527756e3e8d4b07d74875d7fec167f0177554aef8074380f82959"},
         "ferret-helpers/SKILL.md": {
+            "3aaa244cf6167e1f0262ad889ff2dc931b0dea08ded99bef88c6c9733a973644",
             "845c50152a7ad9b0f5d649795967fcefe6eb3becb34481f39eedbfcbdadab80e",
             "e66738b2e8422527d711641dcec28093616357df0bfc1ca2df9f52208b33c5a0",
         },
         "ferret-codex/SKILL.md": {"b98530e8a79b15e5e22b9ca1bae1c11ebf66ced525e7a65cc5c8f23a98d0ce6a"},
-        "herdr-helper/SKILL.md": {"04e90c72b26b39a4fda227f78159bf5de4079e8180b5b765fe7e3c014e155ad7"},
+        "herdr-helper/SKILL.md": {
+            "04e90c72b26b39a4fda227f78159bf5de4079e8180b5b765fe7e3c014e155ad7",
+            "5733e5503f833b4eb738e2c5819e109330e269c069e396fe9d9e9cb0e28d4f66",
+        },
         "scripts/launch.py": {
+            "47517465e116c954335792d19b4f23a510b4d7fb90eeaaeb528eecea3f3a7a15",
             "ba09f1cdf684ececc4aeb55976b8b32160d0d78bc89aebbfc82fc0f3f6d3e37f",
             "2944b19d7c204a66ce7cb498e5541b1940f50e893a5e36bdcc19d1c28d631566",
         },

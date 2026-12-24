@@ -11,7 +11,7 @@ def owner(params, fallback):
     # Only use conversation-level identifiers. A request/progress token changes per call.
     meta = params.get("_meta")
     if isinstance(meta, dict):
-        for field in ("conversationId", "conversation_id", "threadId", "thread_id"):
+        for field in ("conversationId", "conversation_id", "threadId", "thread_id", "codex/thread-id"):
             value = meta.get(field)
             if isinstance(value, str) and value.strip():
                 return "agy-" + hashlib.sha256(value.encode()).hexdigest()[:20]

@@ -163,6 +163,11 @@ enum LiquidGlassCapture {
                     bar.move(to: now - 980)
                     try render(frame, to: folder.appendingPathComponent("history-" + windowName(size, tone: tone)))
                 }
+                selectBoardView(page, active: true)
+                page.display(Collaboration(groups: [native], notes: notes, key: native.key, launch: false,
+                                           core: "online", autoKeep: true, board: sampleBoard(now: now)))
+                try render(frame, to: folder.appendingPathComponent("board-" + windowName(size, tone: tone)))
+                selectBoardView(page, active: false)
                 target.showWorkspacePage()
             }
 

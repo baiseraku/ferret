@@ -27,12 +27,17 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.saw_tools |= b"ferret_message" in data
+        self.server.saw_board |= b"ferret_board" in data
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         item = dict(type="message", role="assistant", id="msg_1", status="completed",
                     content=[dict(type="output_text", text="fixture complete")])
-        if self.server.recipient:
+        if self.server.board_note:
+            item = dict(type="function_call", name="ferret_board", call_id="callBoard", id="fcBoard",
+                        arguments=json.dumps(dict(text=self.server.board_note)))
+            self.server.board_note = None
+        elif self.server.recipient:
             item = dict(type="function_call", name="ferret_message", call_id="call1", id="fc1",
                         arguments=json.dumps(dict(to=self.server.recipient, text="hello")))
             self.server.recipient = None
@@ -216,6 +221,9 @@ class CodexMCPTests(unittest.TestCase):
             self.skipTest("Codex not installed")
         service = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
         service.saw_tools = False
+        service.saw_board = False
+        service.board_note = None
+        service.recipient = None
         threading.Thread(target=service.serve_forever, daemon=True).start()
         self.addCleanup(service.server_close)
         self.addCleanup(service.shutdown)
@@ -243,7 +251,7 @@ class CodexMCPTests(unittest.TestCase):
 
         try:
             self.assertEqual(rpc("initialize", {})["serverInfo"]["name"], "ferret-helpers")
-            self.assertEqual(len(rpc("tools/list", {})["tools"]), 10)
+            self.assertIn("codex_board", {t["name"] for t in rpc("tools/list", {})["tools"]})
             model = tool("models")["models"][0]
             a, b = tool("create", count=2, access="danger-full-access", model=model["model"], effort=model["effort"])["created"]
             self.assertEqual(len(tool("list")["chats"]), 2)
@@ -268,6 +276,8 @@ class CodexMCPTests(unittest.TestCase):
             self.assertEqual(tool("message", to=a["id"], text="FYI", wake=False)["wakeStatus"], "silent")
             self.assertEqual(tool("message", to=a["id"], text="again")["wakeStatus"], "cooldown")
             self.assertTrue(service.saw_tools)
+            self.assertTrue(service.saw_board)
+            service.board_note = "检查完毕"
             group = tool("create", team="new", prompt="one step")
             c, = group["created"]
             self.assertEqual(c["access"], "read-only")
@@ -275,6 +285,9 @@ class CodexMCPTests(unittest.TestCase):
             self.assertEqual(tool("list", team=group["team"])["chats"][0]["id"], c["id"])
             self.assertEqual(c["state"], "starting")
             self.assertTrue(tool("status", id=c["id"], wait_seconds=15)["reused"])
+            note, = tool("board", team=group["team"])["notes"]
+            self.assertEqual((note["sender"], note["text"]), (c["id"], "检查完毕"))
+            self.assertEqual(tool("board")["notes"], [])
             self.assertEqual(tool("release", id=c["id"])["desktopStatus"], "silent")
             for profile, reused in [("lean", False), ("lean", True), ("full", False)]:
                 tool("send", id=c["id"], profile=profile, prompt="next")

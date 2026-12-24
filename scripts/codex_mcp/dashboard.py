@@ -10,6 +10,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "codex_mcp"
 
+from . import dashboard_boards
 from .desktop import base_dir, enabled
 from .maintenance import folders, clean
 from .mail import Mailbox
@@ -76,7 +77,8 @@ def request(args):
         return dict(sent=True)
     selected = selected or next(iter(ordered), None)
     notes = history(sources[selected["key"]], selected["team"], selected["members"]) if selected else []
-    return dict(groups=ordered, key=selected and selected["key"], notes=notes, launch=enabled())
+    board = dashboard_boards.view(args, selected, project=sources[selected["key"]]) if selected else None
+    return dict(groups=ordered, key=selected and selected["key"], notes=notes, launch=enabled(), board=board)
 
 
 if __name__ == "__main__":
@@ -101,7 +103,7 @@ if __name__ == "__main__":
             if "clean" in args:
                 result = request(args)
             elif mode in ("native", "t3code"):
-                if set(args) - {"key"}:
+                if set(args) - {"key", "board", "focus"}:
                     raise ValueError()
                 result = dict(mode=mode, groups=[], key=None, notes=[], launch=False)
             else:
