@@ -1,6 +1,12 @@
 # agy 和 mcode 重启评估
 
-2026-12-20 在本机检查 agy 1.6.1、mcode 0.8.9。以下为评估，两个入口仍只登记进程。Codex 已有常驻控制套接字和恢复路径。
+2026-12-25 起，Studio 通过 [dormancy.py](../scripts/codex_switch/dormancy.py) 请求本机受管主对话休眠和唤醒。Codex 沿用常驻启动器，切号恢复列表排除已休眠的对话。agy 和 mcode 需要通过新版 [agent_launcher.py](../scripts/codex_switch/agent_launcher.py) 启动。[agent_history.py](../scripts/codex_switch/agent_history.py) 核对 CLI 持有的 agy 锁文件或 mcode 历史、标题和会话 ID。仅停止当前客户端，不终止共享服务。
+
+安装 Ferret 后，mcode 需要运行 `/usr/bin/python3 -I -B /Applications/Ferret.app/Contents/Resources/codex_switch/mcode_session.py --install` 登记用户级 SessionStart。验证可运行 `/usr/bin/python3 -B -m unittest app.tests.test_dormancy`。
+
+## 早期评估
+
+2026-12-20 在本机检查 agy 1.6.1、mcode 0.8.9。当时两个入口只登记进程。
 
 | 项目 | agy | mcode |
 | --- | --- | --- |

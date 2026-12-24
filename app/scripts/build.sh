@@ -43,7 +43,7 @@ mkdir -p "$t3_bin"
 for agent in codex agy claude mcode; do
   /usr/bin/install -m 755 "$ROOT/../scripts/codex_switch/t3_entry.sh" "$t3_bin/$agent"
 done
-for module in __init__ mode t3_idle t3code vault quota_probe sessions notify launcher agent_launcher helper_options helper_checks session_hook login_flow cli; do
+for module in __init__ mode t3_idle t3code vault quota_probe sessions notify launcher agent_launcher agent_history agent_supervisor mcode_session dormancy helper_options helper_checks session_hook login_flow cli; do
   [ -f "${STAGE}/Contents/Resources/codex_switch/${module}.py" ] || { echo "codex_switch/${module}.py 未打包" >&2; exit 1; }
 done
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' \

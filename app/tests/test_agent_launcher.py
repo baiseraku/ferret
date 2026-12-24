@@ -21,7 +21,7 @@ spec.loader.exec_module(installer)
 
 class AgentLaunchTests(unittest.TestCase):
     def test_supervisor(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir="/private/tmp" if sys.platform=="darwin" else None) as tmp:
             home = Path(tmp).resolve()
             env = dict(HOME=str(home), PATH=tmp + ":/usr/bin:/bin",
                        HC_TERMINAL_ID="t42", FERRET_CODEX_INSTANCE_ID="external")

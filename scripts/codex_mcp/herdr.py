@@ -45,6 +45,15 @@ def member(row):
     program = Path(fg.get("name") or "").name.lower()
     if program in ("sh", "bash", "zsh", "fish", "nu", "ssh", "sshd", "login", "sudo"):
         return None
+    if program in ("python", "python3") and status.get("app") in ("codex", "agy", "antigravity", "mcode"):
+        from codex_switch.dormancy import match, records
+        from codex_switch.sessions import sleeping
+        try:
+            entry = match(row, records())
+            if entry and sleeping(entry):
+                return None
+        except (OSError, ValueError, SwitchError, KeyError, TypeError):
+            return None
     names = ("agy", "antigravity", "codex", "claude", "opencode", "gemini", "pi",
              "mcode", "dsh", "minimax", "qoderclicn", "qoder", "qodercn", "glm", "zcode", "qwen", "kimi", "copilot", "cursor-agent")
     program = re.sub(r"-[0-9]+(?:[.][0-9]+)+$", "", program)

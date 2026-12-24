@@ -1,16 +1,14 @@
 """Local Herdr and T3 Code entry point. Only Codex participates in account switching."""
 import os
 from pathlib import Path
-import secrets
-import signal
-import subprocess
 import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    __package__ = "codex_switch"
 
-from codex_switch import helper_options, sessions, vault
-from codex_switch.launcher import Launcher
+from . import helper_options, sessions, vault
+from .launcher import Launcher
 
 AGENTS = ("codex", "agy", "mcode")
 
@@ -63,46 +61,9 @@ def registered(agent, address, pid, expected=None):
 
 
 def supervise(agent, args, settings=None):
-    # Keep stdin, cwd, terminal group and native approval behavior intact.
-    env = dict(os.environ)
-    for name in ("FERRET_CODEX_INSTANCE_ID", "FERRET_CODEX_GENERATION", "FERRET_CODEX_REGISTER_CLI"):
-        env.pop(name, None)
-    key = secrets.token_hex(12)
-    env.update(FERRET_AGENT=agent, FERRET_AGENT_INSTANCE_ID=key)
-    child = None
-    pending = []
-
-    def forward(sig, _frame):
-        if child is None:
-            pending.append(sig)
-            return
-        try:
-            if sig == signal.SIGINT and os.isatty(0) and os.tcgetpgrp(0) == os.getpgrp():
-                return
-            child.send_signal(sig)
-        except ProcessLookupError:
-            pass
-
-    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT, signal.SIGWINCH):
-        signal.signal(sig, forward)
-    child = subprocess.Popen([agent, *args], env=env)
-    try:
-        for sig in pending:
-            forward(sig, None)
-        update(key, dict(agent=agent, instanceId=key, helperOptions=settings, launcherPid=os.getpid(),
-                         childPid=child.pid, state="running", cwd=os.getcwd(),
-                         herdrAddress=env.get("HC_TERMINAL_ID") or env.get("HERDR_PANE_ID")))
-        code = child.wait()
-        return code if code >= 0 else 128 - code
-    finally:
-        if child.poll() is None:
-            child.terminate()
-            try:
-                child.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
-        update(key)
+    from .agent_supervisor import AgentSupervisor
+    code = AgentSupervisor(agent, settings).run(args)
+    return code if code >= 0 else 128 - code
 
 
 def main(args):

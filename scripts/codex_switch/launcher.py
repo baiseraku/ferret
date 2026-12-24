@@ -190,6 +190,9 @@ class Launcher:
                 except (OSError, TypeError, ValueError, sessions.vault.SwitchError):
                     continue
 
+    def unregister(self):
+        sessions.unregister_session(self.instance)
+
     def run(self, args):
         for sig in (signal.SIGWINCH, signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, self.signal)
@@ -228,7 +231,7 @@ class Launcher:
                         except subprocess.TimeoutExpired:
                             pass
                 self.path.unlink(missing_ok=True)
-                sessions.unregister_session(self.instance)
+                self.unregister()
 
 
 if __name__ == "__main__":

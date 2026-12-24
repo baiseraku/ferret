@@ -159,12 +159,29 @@ def _control(instance, action, timeout, expected=None):
             raise vault.SwitchError("peer_rejected")
         request = dict(action=action, timeout=timeout)
         if expected:
+            if action == "hibernate":
+                request["created"] = expected["created"]
             for field in ("sessionId", "childPid"):
                 key = "expected" + field[0].upper() + field[1:]
                 if field in expected or key in expected:
                     request[key] = expected.get(field, expected.get(key))
         conn.sendall((json.dumps(request) + "\n").encode("utf-8"))
         return receive(conn, deadline)
+
+
+def lifecycle_lock():
+    # Never hold the registry lock across a socket request: launcher.record()
+    # needs it while answering. Serialize Studio and account-switch commands.
+    return vault.locked(_registry().with_suffix(".lifecycle.lock"))
+
+
+def sleeping(row):
+    mark = row.get("studioSleep") or {}
+    return (row.get("state") == "paused" and row.get("childPid") == 0
+            and isinstance(mark, dict) and bool(row.get("sessionId")) and mark.get("session") == row["sessionId"]
+            and mark.get("address") == row.get("herdrAddress")
+            and mark.get("launcher") == row.get("launcherPid")
+            and bool(mark.get("created")))
 
 
 def control_launchers(instance_ids, action, timeout=8.0, expected=None):
@@ -178,7 +195,16 @@ def control_launchers(instance_ids, action, timeout=8.0, expected=None):
         try:
             budget = timeout.get(instance, 8.0) if isinstance(timeout, dict) else timeout
             checks = (expected or {}).get(instance)
-            reply = _control(instance, action, float(budget), checks)
+            with lifecycle_lock() if action != "status" else nullcontext():
+                if action != "status":
+                    row = lookup(instance)
+                    if sleeping(row):
+                        raise vault.SwitchError("studio_sleeping")
+                    if row.get("studioSleep") and row.get("state") == "running":
+                        # Drop stale intent after a previous caller lost its reply.
+                        from .dormancy import mark
+                        mark(row)
+                reply = _control(instance, action, float(budget), checks)
             result.update(ok=reply.get("ok") is True, status=reply["status"],
                           sessionId=reply.get("sessionId"), childPid=reply.get("childPid"),
                           error=reply.get("error"))
@@ -308,6 +334,7 @@ def discover_sessions(hc_runner=None, codex_home=None):
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, vault.SwitchError):
         terminals = []
         available = False
+    dormant = set()
     for row in paused:
         # Only ESRCH proves the launcher is gone. Preserve ambiguous rows for recheck.
         pid = row.get("launcherPid")
@@ -321,12 +348,17 @@ def discover_sessions(hc_runner=None, codex_home=None):
                 pass
         valid = _paused(row)
         addr = row.get("herdrAddress") or "instance:" + row["instanceId"]
+        if valid and sleeping(row):
+            dormant.add((addr, row["studioSleep"]["created"]))
+            continue
         sessions.append(dict(row, herdrAddress=addr, parentAddress=None, name=addr,
                              state="paused" if valid else "unknown", role="managed_main",
                              canAutoRestore=bool(valid),
                              blockingReason=None if valid else "launcher_unavailable"))
     for brief in terminals:
         addr = brief.get("address")
+        if (addr, brief.get("created_ms")) in dormant:
+            continue
         if not addr or brief.get("state") in ("finished", "exited", "dead"):
             continue
         if any(s["herdrAddress"] == addr for s in sessions):
