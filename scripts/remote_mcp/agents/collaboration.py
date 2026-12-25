@@ -31,11 +31,13 @@ def skill_file(tx, path, source, enabled, *, preserve_custom=False):
         },
         "ferret-codex/SKILL.md": {"b98530e8a79b15e5e22b9ca1bae1c11ebf66ced525e7a65cc5c8f23a98d0ce6a"},
         "herdr-helper/SKILL.md": {
+            "f35e6fa4bf1569f4bf92a2edffe21be77eeda5701b0760e9018d0ae6b24e13f6",
             "04e90c72b26b39a4fda227f78159bf5de4079e8180b5b765fe7e3c014e155ad7",
             "5733e5503f833b4eb738e2c5819e109330e269c069e396fe9d9e9cb0e28d4f66",
             "3935565e80acdb03a7bf920e5975befa29d29a595b9d8fecf52c4bb006d564fa",
         },
         "scripts/launch.py": {
+            "1c4aeb12209d789cf8d062a1241c7074e283dc9b731481f07037945062733bac",
             "47517465e116c954335792d19b4f23a510b4d7fb90eeaaeb528eecea3f3a7a15",
             "ba09f1cdf684ececc4aeb55976b8b32160d0d78bc89aebbfc82fc0f3f6d3e37f",
             "2944b19d7c204a66ce7cb498e5541b1940f50e893a5e36bdcc19d1c28d631566",

@@ -104,17 +104,9 @@ def plan(jobs, parent):
     owner = next((r for r in rows if r["address"] == parent and r["state"] == "live"), None)
     if not owner:
         raise ValueError("父终端不在线")
-    brief_agent = owner.get("agent")
     owner = live_detail(owner)
     if owner.get("parent"):
         raise ValueError("helper 不可继续委派，请交由主 Agent 启动")
-    status = owner.get("status")
-    identities = [os.getenv("FERRET_AGENT"), brief_agent, owner.get("template"),
-                  status.get("app") if isinstance(status, dict) else None,
-                  (owner.get("foreground") or {}).get("name")]
-    if any(re.match(r"^(agy|antigravity)(?:$|[- ])", Path(str(value)).name.lower()) for value in identities):
-        if any(job.get("template", "codex") == "codex" for job in jobs):
-            raise ValueError("agy 主 Agent 不支持派发 Codex 子代理")
     existing = {}
     for row in rows:
         if row.get("name") in names and row["state"] == "live":

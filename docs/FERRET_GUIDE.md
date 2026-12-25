@@ -119,7 +119,7 @@ Ferret 支持在多个 Codex 账号之间安全切换（先回存当前凭据，
    在「Agent 协作」选择 Herdr 后，运行 `/usr/bin/python3 -I -B ~/.agents/skills/herdr-helper/scripts/install.py`。安装器会备份修改前的配置，为 Codex、Antigravity 和 MiniMax Code 设置菜单入口及模板。新终端生效，不接管已有进程。切换 Codex 账号时不会停止 agy 和 mcode。
 
 3. **Herdr Helper**
-   通过 [herdr-helper](skills/herdr-helper/SKILL.md) 的 launch.py 派发。可选模板为 codex、agy 和 mcode。agy 主会话不能派发 Codex 子代理。Codex 和 agy 可传 model 与 effort，mcode 以完整 model ID 选择模型和思考强度。不要传审批或沙箱参数。脚本先核对命令，派发后核对注册与指定参数。返回 verify_launcher 时检查原终端，不要重复派发。
+   通过 [herdr-helper](skills/herdr-helper/SKILL.md) 的 launch.py 派发。codex、agy、mcode 主会话均可派发或复用自己名下的任一类型 helper，默认模板为 codex。helper 不可继续委派。Codex 和 agy 可传 model 与 effort，mcode 以完整 model ID 选择模型和思考强度。不要传审批或沙箱参数。脚本先核对命令，派发后核对注册与指定参数。返回 verify_launcher 时检查原终端，不要重复派发。
 
 ### 余额弹窗
 

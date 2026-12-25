@@ -12,7 +12,7 @@ description: >-
 
 ### 委派前
 
-- 仅在用户或任务规则允许委派时启动。如果自己已是 helper，或工具、专项技能要求单会话完成，就留在当前会话。agy 主 Agent 禁止派发或复用 Codex 子代理，不能换入口绕过限制。
+- 仅在用户或任务规则允许委派时启动。如果自己已是 helper，或工具、专项技能要求单会话完成，就留在当前会话。Codex、agy 和 mcode 主 Agent 均可派发或复用自己名下的 codex、agy 和 mcode helper，包括与主 Agent 同类型的 helper。
 - 主终端从 Herdr 菜单打开。主终端和 helper 都走受管启动器。禁止自行执行 `hc run`、裸跑或用 shell 包装 CLI、直接调用启动器、改模板或向已有 shell 输入启动命令。
 - 从目标项目目录运行脚本。Ferret 远端项目在目标镜像或其 cache 子目录执行，脚本从镜像根启动以加载配置，并在首条任务里保留原目录。主终端也将 `--cwd` 设为镜像根。
 - 脚本按 `HC_TERMINAL_ID` 核对在线父终端。缺失时用 `hc ls --table` 和 `herdr-app ls` 核对，不能仅凭项目目录认领。无法确认时由主 Agent 自行完成。
@@ -25,7 +25,7 @@ description: >-
 | --- | --- |
 | `name` | 批内唯一，1 至 32 个小写字母、数字、短横线或下划线，不能以短横线开头。 |
 | `task` | 写清范围、交付物和验收标准。仅预建或核对已有终端时省略。 |
-| `template` | 默认 `codex`，另可选 `agy`、`mcode`。agy 主 Agent 须显式选择允许的模板。 |
+| `template` | 指定 helper 类型，可选 `codex`、`agy`、`mcode`。所有主 Agent 省略此字段时均使用 `codex`。 |
 | `model` | 使用完整模型 ID。mcode 用完整的 `provider/model` 同时选择模型和思考强度。未知 ID 先查本机选项，禁止猜测或降级。 |
 | `effort` | Codex 支持 none、minimal、low、medium、high、xhigh。agy 支持 none、low、medium、high、xhigh、max。须与模型兼容。mcode 禁止传此字段。 |
 | `require_mcp` | 数组，仅列任务需要的 `ferret-manage`、`ferret-preview`、`ferret-remote`。镜像及其子目录自动要求远程服务，空数组也不能取消。普通目录不自动要求远程服务。 |
@@ -34,7 +34,7 @@ description: >-
 
 ### 启动命令
 
-以下示例由 Codex 主 Agent 在目标项目目录运行。按实际任务替换参数。
+三种主 Agent 均可在目标项目目录运行以下示例。按实际任务替换参数。
 
 ```sh
 /usr/bin/python3 -I -B "$HOME/.agents/skills/herdr-helper/scripts/launch.py" <<'JOBS'

@@ -1,8 +1,14 @@
 # Ferret 交接记录
 
-最后更新 **2026-12-25 16:37:41 +08:00**
+最后更新 **2026-12-25 21:10:41 +08:00**
 
 ## 当前状态
+
+- **2026-12-25 21:10:41 +08:00** 本次本地 main 提交包含 Herdr 三种主会话互派 helper 的改动、内置技能、升级兼容和测试。复测 60 项通过，未推送。运行 `git log -1 --oneline` 核对。
+
+- **2026-12-25 21:09:22 +08:00** Herdr 已允许 codex、agy、mcode 主会话派发及复用全部三种模板，默认 codex，仍禁止嵌套委派。见 docs/skills/herdr-helper/scripts/launch.py:103 和 scripts/remote_mcp/agents/collaboration.py 的旧版摘要。源码、本机共享技能、agy 链接、构建和安装包一致。
+  - 复测运行 `/usr/bin/python3 -B -m unittest app.tests.test_herdr_launch app.tests.test_collaboration_mode app.tests.test_helper_checks app.tests.test_herdr_collaboration`。60 项通过，含九种组合的模拟派发与复用。实际 agy 主终端 t2s 调用 plan 验证三种模板和默认 Codex gpt-6.3-astra medium 均通过，未投递任务。
+  - 已同步技能、指南与升级逻辑，重签并通过 app/scripts/install.sh 安装，未重启。旧包备份 app/.cache/backup/Ferret.app-20261225-210848。严格验签、隔离升级、停用、恢复和自定义文件保护测试通过。旧会话若仍引用禁令，重读 SKILL.md。
 
 - **2026-12-25 16:37:41 +08:00** 本次 main 提交整理了 [herdr-helper](docs/skills/herdr-helper/SKILL.md) 首章，统一说明唯一启动入口、委派条件、参数、回执、复用及 MCP 验收。未改启动脚本、模板或各 harness 全局指令。复测运行 `env -u FERRET_AGENT /usr/bin/python3 -B -m unittest app.tests.test_herdr_launch app.tests.test_collaboration_mode`。
   - 30 项通过，示例 JSON、shell 语法及 YAML 校验通过。更新前构建包与安装包一致，仅同步技能资源并重签，已核对去签名的可执行文件一致。已用 app/scripts/install.sh 安装，未重启，旧包备份在 app/.cache/backup/Ferret.app-20261225-163601。

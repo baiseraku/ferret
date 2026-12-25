@@ -51,22 +51,36 @@ class LaunchTests(unittest.TestCase):
             raise subprocess.TimeoutExpired("hc", 80)
         return dict(name=name, parent="t1", template=next(a for a in args if a in ("codex", "agy", "mcode")), address="t2", first_message=self.receipt)
 
-    def test_agy_cannot_dispatch_codex(self):
-        self.rows[0]["status"] = {"app": "Antigravity"}
-        for job in [dict(name="implicit"), dict(name="explicit", template="codex")]:
-            with self.assertRaisesRegex(ValueError, "agy"):
-                list(launch.run([dict(name="other", template="mcode"), job]))
-        self.assertTrue(all(verb in ("ls", "get") for verb, _ in self.calls))
-        result, = launch.run([dict(name="allowed", template="mcode")])
-        self.assertEqual(result["status"], "created")
+    def test_all_parent_helper_pairs(self):
+        agents = ("codex", "agy", "mcode")
+        for parent in agents:
+            app = "Antigravity" if parent == "agy" else parent
+            self.rows[0].update(agent=parent, status={"app": app})
+            for child in agents:
+                with self.subTest(parent=parent, child=child), patch.dict(launch.os.environ, FERRET_AGENT=parent):
+                    self.calls.clear()
+                    self.rows = self.rows[:1]
+                    job = dict(name="review", template=child)
+                    result, = launch.run([dict(job, task="review")])
+                    self.assertEqual(result["status"], "sent")
+                    self.assertEqual(self.calls[-1][1][-2], child)
 
-    def test_compact_status_and_parent_identity(self):
+                    self.rows.append(dict(name="review", address="t2", state="live", parent="t1",
+                                          template=child, cwd=str(Path.cwd())))
+                    result, = launch.run([job])
+                    self.assertEqual(result["status"], "existing")
+                    launch.managed.assert_called_with("t2", "t1", child, {})
+                    self.assertEqual(sum(verb == "run" for verb, _ in self.calls), 1)
+
+    def test_agy_default_codex_in_mixed_batch(self):
         self.rows[0].update(agent="agy", status="working")
-        with self.assertRaisesRegex(ValueError, "agy"):
-            list(launch.run([dict(name="check")]))
-        self.rows[0]["agent"] = "codex"
-        result, = launch.run([dict(name="check")])
-        self.assertEqual(result["status"], "created")
+        jobs = [dict(name="review", model="gpt-6.3-astra", effort="medium"),
+                dict(name="other", template="mcode")]
+        self.assertEqual([r["status"] for r in launch.run(jobs)], ["created", "created"])
+        args, = [args for verb, args in self.calls if verb == "run" and "review" in args]
+        self.assertEqual(args[-1], "codex")
+        self.assertIn("ferret.model=gpt-6.3-astra", args)
+        self.assertIn("ferret.effort=medium", args)
 
     def test_stale_or_incomplete_detail_aborts(self):
         brief = dict(address="t1", state="live", name="source")
