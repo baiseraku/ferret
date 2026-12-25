@@ -1,8 +1,12 @@
 # Ferret 交接记录
 
-最后更新 **2026-12-25 01:38:40 +08:00**
+最后更新 **2026-12-25 16:37:41 +08:00**
 
 ## 当前状态
+
+- **2026-12-25 16:37:41 +08:00** 本次 main 提交整理了 [herdr-helper](docs/skills/herdr-helper/SKILL.md) 首章，统一说明唯一启动入口、委派条件、参数、回执、复用及 MCP 验收。未改启动脚本、模板或各 harness 全局指令。复测运行 `env -u FERRET_AGENT /usr/bin/python3 -B -m unittest app.tests.test_herdr_launch app.tests.test_collaboration_mode`。
+  - 30 项通过，示例 JSON、shell 语法及 YAML 校验通过。更新前构建包与安装包一致，仅同步技能资源并重签，已核对去签名的可执行文件一致。已用 app/scripts/install.sh 安装，未重启，旧包备份在 app/.cache/backup/Ferret.app-20261225-163601。
+  - 仓库、本机 ~/.agents/skills、agy 链接、构建包和 /Applications/Ferret.app 内置 SKILL.md 的 SHA-256 均为 f35e6fa4bf1569f4bf92a2edffe21be77eeda5701b0760e9018d0ae6b24e13f6。严格验签及临时目录内使用安装版进行的旧技能升级、停用和恢复测试通过。
 
 - **2026-12-25 01:38:40 +08:00** 分支 `refactor/decouple-ferret` 完成解耦及审查的 5 项修复（未提交、未安装到 `/Applications/Ferret.app`）：
   - 新增公开镜像桥接 CLI [mirror_bridge.py](scripts/remote_mcp/mirror_bridge.py)（protocol v1）与 `app/tests/test_mirror_bridge.py`。
